@@ -9,18 +9,28 @@
 #include <stdint.h>
 #include <string.h>
 
-#define APP_VERSION "1.3"
-#define PATTERN_COUNT 17
-#define MENU_ROWS 9
-#define PATTERN_SCROLL_GRID 13
-#define PATTERN_DROP_SHADOW 14
-#define PATTERN_FLICKER 15
-#define PATTERN_FRAME_TIMER 16
-#define FIRST_DYNAMIC_PATTERN PATTERN_SCROLL_GRID
+#include "version.h"
+
+enum {
+    PATTERN_GEOMETRY, PATTERN_OVERSCAN, PATTERN_PLUGE, PATTERN_COLOR_BARS,
+    PATTERN_CHECKER, PATTERN_CONVERGENCE, PATTERN_SHARPNESS, PATTERN_COLOR_BLEED,
+    PATTERN_WHITE, PATTERN_GRAY, PATTERN_RED, PATTERN_GREEN, PATTERN_BLUE,
+    PATTERN_SCROLL_GRID, PATTERN_DROP_SHADOW, PATTERN_FLICKER, PATTERN_FRAME_TIMER,
+    PATTERN_COUNT
+};
+#define FIRST_FULL_FIELD PATTERN_WHITE
+#define FULL_FIELD_COUNT (PATTERN_BLUE - PATTERN_WHITE + 1)
+#define CHECKER_TILE_SIZE 64
+#define DEFAULT_CHECKER_INDEX 4
+#define DEFAULT_SCROLL_SPEED_INDEX 4
 #define VIDEO_MODE_COUNT 4
 #define LOGICAL_WIDTH 640
 #define LOGICAL_HEIGHT 480
 #define MODE_CONFIRM_SECONDS 10
+#define CONVERGENCE_DEFAULT_SPACING 40
+#define CONVERGENCE_MIN_SPACING 20
+#define CONVERGENCE_MAX_SPACING 80
+#define CONVERGENCE_SPACING_STEP 10
 
 typedef struct {
     const char *name;
@@ -51,15 +61,24 @@ static int previous_video_mode;
 static int mode_confirm_frames;
 static unsigned int pattern_frame;
 static int animation_paused;
-static int scroll_speed_index = 4;
+static int scroll_speed_index = DEFAULT_SCROLL_SPEED_INDEX;
+static int scroll_vertical;
 static int flicker_period_index;
-
-static const char *pattern_names[PATTERN_COUNT] = {
-    "GEOMETRY", "OVERSCAN", "PLUGE", "COLOR BARS", "CHECKER 16",
-    "CONVERGENCE", "SHARPNESS", "COLOR BLEED", "FULL WHITE",
-    "FULL GRAY", "FULL RED", "FULL GREEN", "FULL BLUE", "SCROLL GRID",
-    "DROP SHADOW", "FLICKER", "FRAME TIMER"
-};
+static int flicker_acknowledged;
+static int flicker_warning;
+static int pluge_wide;
+static int ire_index; /* Zero selects PLUGE, other values select a nominal IRE field. */
+static const int ire_levels[] = {0, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+static int checker_index = DEFAULT_CHECKER_INDEX;
+static int checker_uploaded_size;
+static GSTEXTURE checker_texture;
+static u32 checker_pixels[CHECKER_TILE_SIZE * CHECKER_TILE_SIZE] __attribute__((aligned(128)));
+static int shadow_speed_index = 1;
+static int shadow_flat_background;
+static int color_bars_full_amplitude;
+static int convergence_spacing = CONVERGENCE_DEFAULT_SPACING;
+static const int field_default_levels[FULL_FIELD_COUNT] = {255,128,255,255,255};
+static int field_levels[FULL_FIELD_COUNT] = {255,128,255,255,255};
 
 static const int scroll_speeds[6] = {-4, -2, -1, 1, 2, 4};
 static const char *scroll_speed_names[6] = {
@@ -69,6 +88,8 @@ static const int flicker_periods[4] = {1, 2, 4, 8};
 static const char *flicker_period_names[4] = {
     "PERIOD 1 FRAME", "PERIOD 2 FRAMES", "PERIOD 4 FRAMES", "PERIOD 8 FRAMES"
 };
+static const int shadow_speeds[] = {1, 2, 4};
+static const char *shadow_speed_names[] = {"SPEED 1", "SPEED 2", "SPEED 4"};
 
 static const VideoMode *current_video_mode(void)
 {
@@ -154,6 +175,7 @@ static const unsigned char *glyph(char c)
     static const unsigned char slash[7] = {0x08,0x08,0x10,0x20,0x40,0x80,0x80};
     static const unsigned char plus[7] = {0,0x20,0x20,0xF8,0x20,0x20,0};
     static const unsigned char dot[7] = {0,0,0,0,0,0x20,0x20};
+    static const unsigned char percent[7] = {0xC8,0xD0,0x10,0x20,0x40,0x58,0x98};
     if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
     if (c >= '0' && c <= '9') return digits[c - '0'];
     if (c >= 'A' && c <= 'Z') return letters[c - 'A'];
@@ -161,6 +183,7 @@ static const unsigned char *glyph(char c)
     if (c == '/') return slash;
     if (c == '+') return plus;
     if (c == '.') return dot;
+    if (c == '%') return percent;
     return blank;
 }
 
@@ -215,6 +238,11 @@ static void draw_overscan(int w, int h)
 
 static void draw_pluge(int w, int h)
 {
+    if (ire_index) {
+        const int level = (ire_levels[ire_index] * 255 + 50) / 100;
+        rect(0, 0, w, h, rgb(level,level,level));
+        return;
+    }
     const int levels[12] = {0, 8, 16, 24, 32, 48, 64, 96, 128, 160, 192, 255};
     int i;
     float bw = (float)w / 12.0f;
@@ -222,46 +250,72 @@ static void draw_pluge(int w, int h)
         rect(i * bw, 0, (i + 1) * bw + 1, h * 0.70f, rgb(levels[i],levels[i],levels[i]));
     rect(0, h * 0.70f, w, h, rgb(16,16,16));
     rect(w * 0.18f, h * 0.76f, w * 0.34f, h * 0.94f, rgb(0,0,0));
-    rect(w * 0.42f, h * 0.76f, w * 0.58f, h * 0.94f, rgb(8,8,8));
-    rect(w * 0.66f, h * 0.76f, w * 0.82f, h * 0.94f, rgb(24,24,24));
+    if (pluge_wide) {
+        rect(w * 0.42f, h * 0.76f, w * 0.58f, h * 0.94f, rgb(4,4,4));
+        rect(w * 0.66f, h * 0.76f, w * 0.82f, h * 0.94f, rgb(32,32,32));
+    } else {
+        rect(w * 0.42f, h * 0.76f, w * 0.58f, h * 0.94f, rgb(8,8,8));
+        rect(w * 0.66f, h * 0.76f, w * 0.82f, h * 0.94f, rgb(24,24,24));
+    }
 }
 
 static void draw_color_bars(int w, int h)
 {
+    const int level = color_bars_full_amplitude ? 255 : 191;
     const int c[8][3] = {
-        {191,191,191},{191,191,0},{0,191,191},{0,191,0},
-        {191,0,191},{191,0,0},{0,0,191},{0,0,0}
+        {level,level,level},{level,level,0},{0,level,level},{0,level,0},
+        {level,0,level},{level,0,0},{0,0,level},{0,0,0}
     };
     int i;
     for (i = 0; i < 8; ++i)
         rect((float)i*w/8, 0, (float)(i+1)*w/8 + 1, h*0.72f, rgb(c[i][0],c[i][1],c[i][2]));
-    rect(0, h*0.72f, w/4, h, rgb(0,0,191));
+    rect(0, h*0.72f, w/4, h, rgb(0,0,level));
     rect(w/4, h*0.72f, w/2, h, rgb(16,16,16));
     rect(w/2, h*0.72f, 3*w/4, h, rgb(235,235,235));
-    rect(3*w/4, h*0.72f, w, h, rgb(191,0,0));
+    rect(3*w/4, h*0.72f, w, h, rgb(level,0,0));
 }
 
 static void draw_checker(int w, int h)
 {
     int x, y;
-    const int size = 16;
-    for (y = 0; y < h; y += size)
-        for (x = 0; x < w; x += size)
-            pixel_rect(x, y, x + size, y + size,
-                       ((x / size + y / size) & 1) ? rgb(255,255,255) : rgb(0,0,0));
+    const int size = 1 << checker_index;
+    const int tile = CHECKER_TILE_SIZE;
+    if (checker_texture.Vram == GSKIT_ALLOC_ERROR) {
+        text(32, 54, "CHECKER TEXTURE UNAVAILABLE", 2, rgb(255,220,50));
+        return;
+    }
+    if (checker_uploaded_size != size) {
+        for (y = 0; y < tile; ++y)
+            for (x = 0; x < tile; ++x)
+                checker_pixels[y * tile + x] =
+                    ((x / size + y / size) & 1) ? 0x80ffffffu : 0x80000000u;
+        gsKit_texture_upload(gs, &checker_texture);
+        checker_uploaded_size = size;
+    }
+    for (y = 0; y < h; y += tile) {
+        const int height = h - y < tile ? h - y : tile;
+        for (x = 0; x < w; x += tile) {
+            const int width = w - x < tile ? w - x : tile;
+            gsKit_prim_sprite_texture(gs, &checker_texture, x, y, 0, 0,
+                                      x + width, y + height, width, height,
+                                      1, rgb(128,128,128));
+        }
+    }
 }
 
 static void draw_convergence(int w, int h)
 {
     int x, y;
+    const int spacing = convergence_spacing;
+    const int major_spacing = 4 * spacing;
     const u64 white = rgb(255,255,255);
     const u64 gray = rgb(72,72,72);
-    for (x = 40; x < w; x += 40)
-        line(x, 0, x, h, (x % 160) ? gray : white);
-    for (y = 40; y < h; y += 40)
-        line(0, y, w, y, (y % 160) ? gray : white);
-    for (y = 40; y < h; y += 40) {
-        for (x = 40; x < w; x += 40) {
+    for (x = spacing; x < w; x += spacing)
+        line(x, 0, x, h, (x % major_spacing) ? gray : white);
+    for (y = spacing; y < h; y += spacing)
+        line(0, y, w, y, (y % major_spacing) ? gray : white);
+    for (y = spacing; y < h; y += spacing) {
+        for (x = spacing; x < w; x += spacing) {
             rect(x - 4, y - 1, x + 5, y + 2, white);
             rect(x - 1, y - 4, x + 2, y + 5, white);
         }
@@ -316,9 +370,17 @@ static void draw_color_bleed(int w, int h)
     line(0, h / 2, w, h / 2, rgb(255,255,255));
 }
 
-static void draw_full_field(int w, int h, u64 color)
+static int is_full_field(int index)
 {
-    rect(0, 0, w, h, color);
+    return index >= FIRST_FULL_FIELD && index < FIRST_FULL_FIELD + FULL_FIELD_COUNT;
+}
+
+static void draw_full_field(int w, int h, int index)
+{
+    const int level = field_levels[index];
+    rect(0, 0, w, h, rgb(index <= 2 ? level : 0,
+                         index <= 1 || index == 3 ? level : 0,
+                         index <= 1 || index == 4 ? level : 0));
 }
 
 static void format_number(char *out, unsigned int value, int digits)
@@ -334,19 +396,24 @@ static void format_number(char *out, unsigned int value, int digits)
 static void draw_scroll_grid(int w, int h)
 {
     const int speed = scroll_speeds[scroll_speed_index];
-    int offset = ((int)(pattern_frame % 100000u) * speed) % 32;
-    int marker = ((int)(pattern_frame % (unsigned int)(w + 96)) * speed) % (w + 96);
-    int x, y;
-    if (offset < 0) offset += 32;
-    if (marker < 0) marker += w + 96;
+    const int travel = (scroll_vertical ? h : w) + 96;
+    int offset = ((int)(pattern_frame % 128u) * speed) % 128;
+    int marker = ((int)(pattern_frame % (unsigned int)travel) * speed) % travel;
+    int x, y, marker_x, marker_y, x_offset, y_offset;
+    if (offset < 0) offset += 128;
+    if (marker < 0) marker += travel;
     marker -= 48;
+    x_offset = scroll_vertical ? 0 : offset;
+    y_offset = scroll_vertical ? offset : 0;
+    marker_x = scroll_vertical ? w / 2 : marker;
+    marker_y = scroll_vertical ? marker : h / 2;
     rect(0, 0, w, h, rgb(12,12,12));
-    for (x = -32 + offset; x < w + 32; x += 32)
-        line(x, 0, x, h, (x - offset) % 128 ? rgb(75,75,75) : rgb(190,190,190));
-    for (y = 0; y <= h; y += 32)
-        line(0, y, w, y, (y % 128) ? rgb(75,75,75) : rgb(190,190,190));
-    rect(marker - 20, h / 2 - 20, marker + 20, h / 2 + 20, rgb(255,220,50));
-    outline(marker - 24, h / 2 - 24, marker + 24, h / 2 + 24, rgb(255,255,255));
+    for (x = x_offset % 32; x <= w; x += 32)
+        line(x, 0, x, h, (x - x_offset) % 128 ? rgb(75,75,75) : rgb(190,190,190));
+    for (y = y_offset % 32; y <= h; y += 32)
+        line(0, y, w, y, (y - y_offset) % 128 ? rgb(75,75,75) : rgb(190,190,190));
+    rect(marker_x - 20, marker_y - 20, marker_x + 20, marker_y + 20, rgb(255,220,50));
+    outline(marker_x - 24, marker_y - 24, marker_x + 24, marker_y + 24, rgb(255,255,255));
     rect(12, 12, 142, 36, rgb(0,0,0));
     text(20, 18, scroll_speed_names[scroll_speed_index], 2, rgb(255,220,50));
 }
@@ -355,21 +422,28 @@ static void draw_drop_shadow(int w, int h)
 {
     const int size = 32;
     const int travel = w - 160;
-    int cycle = ((int)(pattern_frame % (unsigned int)travel) * 2) % (travel * 2);
+    int cycle = ((int)(pattern_frame % (unsigned int)(travel * 2)) *
+                 shadow_speeds[shadow_speed_index]) % (travel * 2);
     int object_x;
     int x, y;
     if (cycle > travel) cycle = travel * 2 - cycle;
     object_x = 48 + cycle;
-    for (y = 0; y < h; y += size)
-        for (x = 0; x < w; x += size)
-            rect(x, y, x + size, y + size,
-                 ((x / size + y / size) & 1) ? rgb(45,75,105) : rgb(90,125,155));
+    if (shadow_flat_background) {
+        rect(0, 0, w, h, rgb(90,125,155));
+    } else {
+        for (y = 0; y < h; y += size)
+            for (x = 0; x < w; x += size)
+                rect(x, y, x + size, y + size,
+                     ((x / size + y / size) & 1) ? rgb(45,75,105) : rgb(90,125,155));
+    }
     if ((pattern_frame & 1u) == 0)
         rect(object_x + 10, h / 2 - 22, object_x + 74, h / 2 + 42, rgb(0,0,0));
     rect(object_x, h / 2 - 32, object_x + 64, h / 2 + 32, rgb(235,235,235));
     outline(object_x, h / 2 - 32, object_x + 64, h / 2 + 32, rgb(255,255,255));
     line(object_x, h / 2, object_x + 64, h / 2, rgb(70,70,70));
     line(object_x + 32, h / 2 - 32, object_x + 32, h / 2 + 32, rgb(70,70,70));
+    rect(12, 12, 142, 36, rgb(0,0,0));
+    text(20, 18, shadow_speed_names[shadow_speed_index], 2, rgb(255,220,50));
 }
 
 static void draw_flicker(int w, int h)
@@ -420,36 +494,79 @@ static void draw_pause_badge(int w)
     text(w / 2 - 48, 52, "PAUSED", 2, rgb(255,220,50));
 }
 
-static const char *pattern_name(void)
+enum { GEOMETRY, COLOR, SHARPNESS, MOTION, UTILITY, CATEGORY_COUNT };
+static const char *const categories[] = {"GEOMETRY", "COLOR", "SHARPNESS", "MOTION", "UTILITY"};
+
+typedef struct {
+    const char *name;
+    const char *description;
+    int category;
+    void (*draw)(int, int);
+    int pixel_coordinates;
+    int animated;
+} Pattern;
+
+static void draw_current_field(int w, int h)
 {
-    return pattern_names[pattern];
+    draw_full_field(w, h, pattern - FIRST_FULL_FIELD);
 }
+
+static const Pattern patterns[PATTERN_COUNT] = {
+    [PATTERN_GEOMETRY] = {"GEOMETRY", "CHECK SIZE AND SHAPE WITH THE GRID", GEOMETRY, draw_grid, 0, 0},
+    [PATTERN_OVERSCAN] = {"OVERSCAN", "CHECK WHICH EDGE MARKERS ARE VISIBLE", GEOMETRY, draw_overscan, 0, 0},
+    [PATTERN_PLUGE] = {"PLUGE / IRE", "COMPARE SHADOWS OR GRAY FIELD LEVELS", COLOR, draw_pluge, 0, 0},
+    [PATTERN_COLOR_BARS] = {"COLOR BARS", "COMPARE COLOR AND CHANNEL SEPARATION", COLOR, draw_color_bars, 0, 0},
+    [PATTERN_CHECKER] = {"CHECKERBOARD", "LOOK FOR SOFTENING AND LOST DETAIL", SHARPNESS, draw_checker, 1, 0},
+    [PATTERN_CONVERGENCE] = {"CONVERGENCE", "LOOK FOR COLOR FRINGES ON THE GRID", GEOMETRY, draw_convergence, 0, 0},
+    [PATTERN_SHARPNESS] = {"SHARPNESS", "LOOK FOR HALOS AROUND THIN LINES", SHARPNESS, draw_sharpness, 1, 0},
+    [PATTERN_COLOR_BLEED] = {"COLOR BLEED", "LOOK FOR COLOR SMEARING INTO EDGES", COLOR, draw_color_bleed, 0, 0},
+    [PATTERN_WHITE] = {"FULL WHITE", "CHECK WHITE UNIFORMITY BRIEFLY", COLOR, draw_current_field, 0, 0},
+    [PATTERN_GRAY] = {"FULL GRAY", "CHECK GRAY UNIFORMITY AND TINT", COLOR, draw_current_field, 0, 0},
+    [PATTERN_RED] = {"FULL RED", "CHECK RED PURITY AND UNIFORMITY", COLOR, draw_current_field, 0, 0},
+    [PATTERN_GREEN] = {"FULL GREEN", "CHECK GREEN PURITY AND UNIFORMITY", COLOR, draw_current_field, 0, 0},
+    [PATTERN_BLUE] = {"FULL BLUE", "CHECK BLUE PURITY AND UNIFORMITY", COLOR, draw_current_field, 0, 0},
+    [PATTERN_SCROLL_GRID] = {"SCROLL GRID", "CHECK SCROLLING FOR JUDDER OR SMEAR", MOTION, draw_scroll_grid, 0, 1},
+    [PATTERN_DROP_SHADOW] = {"DROP SHADOW", "CHECK THE ALTERNATING SHADOW", MOTION, draw_drop_shadow, 0, 1},
+    [PATTERN_FLICKER] = {"FLICKER", "COMPARE STATIC AND FLASHING FIELDS", MOTION, draw_flicker, 0, 1},
+    [PATTERN_FRAME_TIMER] = {"FRAME TIMER", "RECORD THE COUNTERS WITH A CAMERA", UTILITY, draw_frame_timer, 0, 1}
+};
 
 static void draw_pattern_menu(int ui_scale)
 {
     int i;
     const int x1 = 32;
     const int x2 = 608;
-    const int first_y = 92;
-    const int row_h = 32;
-    const int column_width = 280;
+    int y = 116;
+    const int category = patterns[menu_selection].category;
     rect(x1, 28, x2, 452, rgb(0,0,0));
     outline(x1, 28, x2, 452, rgb(255,220,50));
     text(174, 42, "PS2 CRT SUITE V" APP_VERSION, ui_scale, rgb(255,220,50));
+    text(54, 80, categories[category], ui_scale, rgb(255,220,50));
     for (i = 0; i < PATTERN_COUNT; ++i) {
-        const int column = i / MENU_ROWS;
-        const int row = i % MENU_ROWS;
-        const int x = x1 + 22 + column * column_width;
-        const int y = first_y + row * row_h;
+        if (patterns[i].category != category)
+            continue;
         if (i == menu_selection) {
-            rect(x - 10, y - 5, x + 250, y + 17, rgb(55,45,0));
-            outline(x - 10, y - 5, x + 250, y + 17, rgb(150,125,20));
+            rect(44, y - 4, 596, y + 16, rgb(55,45,0));
+            outline(44, y - 4, 596, y + 16, rgb(150,125,20));
         }
-        text(x, y, pattern_names[i], ui_scale,
+        text(54, y, patterns[i].name, ui_scale,
              (i == menu_selection) ? rgb(255,255,255) : rgb(150,150,150));
+        y += 30;
     }
-    text(96, 402, "UP/DOWN SELECT  LEFT/RIGHT COLUMN", ui_scale, rgb(190,190,190));
+    text(54, 374, patterns[menu_selection].description, ui_scale, rgb(190,190,190));
+    text(96, 402, "UP/DOWN SELECT  LEFT/RIGHT CATEGORY", ui_scale, rgb(190,190,190));
     text(152, 430, "CROSS OPEN  CIRCLE BACK", ui_scale, rgb(150,150,150));
+}
+
+static void draw_flicker_warning(void)
+{
+    const u64 white = rgb(255,255,255);
+    rect(44, 142, 596, 338, rgb(0,0,0));
+    outline(44, 142, 596, 338, rgb(255,220,50));
+    text(70, 166, "FLICKER WARNING", 2, rgb(255,220,50));
+    text(70, 204, "THIS TEST FLASHES REPEATEDLY.", 2, white);
+    text(70, 232, "STOP IF YOU FEEL UNWELL.", 2, white);
+    text(70, 292, "CROSS CONTINUE  CIRCLE BACK", 2, white);
 }
 
 static void draw_frame(void)
@@ -458,39 +575,73 @@ static void draw_frame(void)
     const int h = LOGICAL_HEIGHT;
     const int ui_scale = (current_video_mode()->interlace == GS_NONINTERLACED) ? 2 : 1;
     gsKit_clear(gs, rgb(0,0,0));
-    switch (pattern) {
-        case 0: draw_grid(w, h); break;
-        case 1: draw_overscan(w, h); break;
-        case 2: draw_pluge(w, h); break;
-        case 3: draw_color_bars(w, h); break;
-        case 4: draw_checker(gs->Width, gs->Height); break;
-        case 5: draw_convergence(w, h); break;
-        case 6: draw_sharpness(gs->Width, gs->Height); break;
-        case 7: draw_color_bleed(w, h); break;
-        case 8: draw_full_field(w, h, rgb(255,255,255)); break;
-        case 9: draw_full_field(w, h, rgb(128,128,128)); break;
-        case 10: draw_full_field(w, h, rgb(255,0,0)); break;
-        case 11: draw_full_field(w, h, rgb(0,255,0)); break;
-        case 12: draw_full_field(w, h, rgb(0,0,255)); break;
-        case PATTERN_SCROLL_GRID: draw_scroll_grid(w, h); break;
-        case PATTERN_DROP_SHADOW: draw_drop_shadow(w, h); break;
-        case PATTERN_FLICKER: draw_flicker(w, h); break;
-        case PATTERN_FRAME_TIMER: draw_frame_timer(w, h); break;
-        default: draw_grid(w, h); break;
-    }
-    if (animation_paused && pattern >= FIRST_DYNAMIC_PATTERN)
+    const Pattern *test = &patterns[pattern];
+    test->draw(test->pixel_coordinates ? gs->Width : w,
+               test->pixel_coordinates ? gs->Height : h);
+    if (animation_paused && test->animated)
         draw_pause_badge(w);
     if (show_help) {
         rect(8, h - 78, w - 8, h - 8, rgb(0,0,0));
         outline(8, h - 78, w - 8, h - 8, rgb(90,90,90));
-        text(16, h - 71, pattern_name(), ui_scale, rgb(255,255,255));
+        text(16, h - 71, test->name, ui_scale, rgb(255,255,255));
         text(w - 126, h - 71, current_video_mode()->name, ui_scale, rgb(255,220,50));
         text(16, h - 53, "LEFT/RIGHT PATTERN  SQUARE MENU", ui_scale, rgb(180,180,180));
-        text(16, h - 35, "UP/DOWN ADJUST  START PAUSE", ui_scale, rgb(180,180,180));
+        if (pattern == PATTERN_PLUGE && ire_index) {
+            char hint[] = "IRE 000 NOMINAL  L1/R1  CIRCLE RESET";
+            char digits[4];
+            format_number(digits, (unsigned int)ire_levels[ire_index], 3);
+            memcpy(hint + 4, digits, 3);
+            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_PLUGE) {
+            text(16, h - 35, pluge_wide ?
+                 "RGB 0/4/32  UP/DOWN  L1/R1 IRE  CIRCLE RESET" :
+                 "RGB 0/8/24  UP/DOWN  L1/R1 IRE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_CHECKER) {
+            char hint[] = "CELL 00 PX  UP/DOWN  CIRCLE RESET";
+            char digits[3];
+            format_number(digits, 1u << checker_index, 2);
+            memcpy(hint + 5, digits, 2);
+            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_COLOR_BARS) {
+            text(16, h - 35, color_bars_full_amplitude ?
+                 "100%  UP/DOWN ADJUST  CIRCLE RESET" :
+                 "75%  UP/DOWN ADJUST  CIRCLE RESET", ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_CONVERGENCE) {
+            char hint[] = "STEP 00  UP/DOWN ADJUST  CIRCLE RESET";
+            char digits[3];
+            format_number(digits, (unsigned int)convergence_spacing, 2);
+            hint[5] = digits[0];
+            hint[6] = digits[1];
+            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+        } else if (is_full_field(pattern)) {
+            char hint[] = "LEVEL 000  UP/DOWN ADJUST  CIRCLE RESET";
+            char digits[4];
+            format_number(digits, (unsigned int)field_levels[pattern - FIRST_FULL_FIELD], 3);
+            hint[6] = digits[0];
+            hint[7] = digits[1];
+            hint[8] = digits[2];
+            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_SCROLL_GRID) {
+            text(16, h - 35, scroll_vertical ?
+                 "VERT L1/R1  UP/DOWN  START PAUSE  CIRCLE RESET" :
+                 "HORIZ L1/R1 UP/DOWN  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_DROP_SHADOW) {
+            text(16, h - 35, shadow_flat_background ?
+                 "FLAT L1/R1  UP/DOWN  START PAUSE  CIRCLE RESET" :
+                 "GRID L1/R1  UP/DOWN  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_FLICKER) {
+            text(16, h - 35, "UP/DOWN PERIOD  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_FRAME_TIMER) {
+            text(16, h - 35, "START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+        } else {
+            text(16, h - 35, test->description, ui_scale, rgb(180,180,180));
+        }
         text(16, h - 19, "TRIANGLE MODE  SELECT HELP  START+SELECT EXIT", ui_scale, rgb(180,180,180));
     }
     if (menu_open)
         draw_pattern_menu(ui_scale);
+    if (flicker_warning)
+        draw_flicker_warning();
     if (mode_confirm_frames > 0) {
         int seconds = (mode_confirm_frames + current_video_mode()->refresh_hz - 1) /
                       current_video_mode()->refresh_hz;
@@ -529,6 +680,15 @@ static void init_video(void)
     gs->DoubleBuffering = GS_SETTING_ON;
     gs->PrimAlphaEnable = GS_SETTING_OFF;
     gsKit_init_screen(gs);
+    checker_texture = (GSTEXTURE){
+        .Width = CHECKER_TILE_SIZE, .Height = CHECKER_TILE_SIZE,
+        .PSM = GS_PSM_CT32, .Mem = checker_pixels, .Filter = GS_FILTER_NEAREST
+    };
+    checker_texture.Vram = gsKit_vram_alloc(gs,
+        gsKit_texture_size(CHECKER_TILE_SIZE, CHECKER_TILE_SIZE, GS_PSM_CT32),
+        GSKIT_ALLOC_USERBUFFER);
+    gsKit_setup_tbw(&checker_texture);
+    checker_uploaded_size = 0;
     gsKit_mode_switch(gs, GS_ONESHOT);
     gsKit_set_test(gs, GS_ZTEST_OFF);
 }
@@ -556,39 +716,91 @@ static void cancel_video_preview(void)
 
 static void select_pattern(int index)
 {
-    pattern = (index + PATTERN_COUNT) % PATTERN_COUNT;
+    const int next = (index + PATTERN_COUNT) % PATTERN_COUNT;
+    if (next == PATTERN_FLICKER && !flicker_acknowledged) {
+        flicker_warning = 1;
+        return;
+    }
+    pattern = next;
     pattern_frame = 0;
     animation_paused = 0;
 }
 
 static void move_menu_selection(int direction)
 {
-    const int column = menu_selection / MENU_ROWS;
-    int count = PATTERN_COUNT - column * MENU_ROWS;
-    int row = menu_selection % MENU_ROWS;
-    if (count > MENU_ROWS) count = MENU_ROWS;
-    row = (row + direction + count) % count;
-    menu_selection = column * MENU_ROWS + row;
+    const int category = patterns[menu_selection].category;
+    do {
+        menu_selection = (menu_selection + direction + PATTERN_COUNT) % PATTERN_COUNT;
+    } while (patterns[menu_selection].category != category);
 }
 
-static void switch_menu_column(void)
+static void switch_menu_category(int direction)
 {
-    if (menu_selection < MENU_ROWS) {
-        menu_selection += MENU_ROWS;
-        if (menu_selection >= PATTERN_COUNT)
-            menu_selection = PATTERN_COUNT - 1;
-    } else {
-        menu_selection -= MENU_ROWS;
-    }
+    const int category = (patterns[menu_selection].category + direction + CATEGORY_COUNT) % CATEGORY_COUNT;
+    int i;
+    for (i = 0; i < PATTERN_COUNT; ++i)
+        if (patterns[i].category == category) {
+            menu_selection = i;
+            return;
+        }
 }
 
-static void adjust_dynamic_pattern(int direction)
+static void adjust_pattern(int direction)
 {
-    if (pattern == PATTERN_SCROLL_GRID) {
+    if (pattern == PATTERN_PLUGE) {
+        if (!ire_index)
+            pluge_wide = direction > 0;
+    } else if (pattern == PATTERN_CHECKER) {
+        checker_index = (checker_index + direction + 6) % 6;
+    } else if (pattern == PATTERN_COLOR_BARS) {
+        color_bars_full_amplitude = direction > 0;
+    } else if (pattern == PATTERN_CONVERGENCE) {
+        int spacing = convergence_spacing + direction * CONVERGENCE_SPACING_STEP;
+        if (spacing >= CONVERGENCE_MIN_SPACING && spacing <= CONVERGENCE_MAX_SPACING)
+            convergence_spacing = spacing;
+    } else if (is_full_field(pattern)) {
+        const int index = pattern - FIRST_FULL_FIELD;
+        int level = field_levels[index] + direction * 16;
+        if (level < 0) level = 0;
+        if (level > 255) level = 255;
+        field_levels[index] = level;
+    } else if (pattern == PATTERN_SCROLL_GRID) {
         scroll_speed_index = (scroll_speed_index + direction + 6) % 6;
+        pattern_frame = 0;
+    } else if (pattern == PATTERN_DROP_SHADOW) {
+        shadow_speed_index = (shadow_speed_index + direction + 3) % 3;
         pattern_frame = 0;
     } else if (pattern == PATTERN_FLICKER) {
         flicker_period_index = (flicker_period_index + direction + 4) % 4;
+        pattern_frame = 0;
+    }
+}
+
+static void reset_pattern_setting(void)
+{
+    if (pattern == PATTERN_PLUGE) {
+        pluge_wide = 0;
+        ire_index = 0;
+    } else if (pattern == PATTERN_CHECKER)
+        checker_index = DEFAULT_CHECKER_INDEX;
+    else if (pattern == PATTERN_COLOR_BARS)
+        color_bars_full_amplitude = 0;
+    else if (pattern == PATTERN_CONVERGENCE)
+        convergence_spacing = CONVERGENCE_DEFAULT_SPACING;
+    else if (is_full_field(pattern))
+        field_levels[pattern - FIRST_FULL_FIELD] = field_default_levels[pattern - FIRST_FULL_FIELD];
+    else if (pattern == PATTERN_SCROLL_GRID) {
+        scroll_speed_index = DEFAULT_SCROLL_SPEED_INDEX;
+        scroll_vertical = 0;
+        pattern_frame = 0;
+    } else if (pattern == PATTERN_DROP_SHADOW) {
+        shadow_speed_index = 1;
+        shadow_flat_background = 0;
+        pattern_frame = 0;
+    } else if (pattern == PATTERN_FLICKER) {
+        flicker_period_index = 0;
+        pattern_frame = 0;
+    } else if (pattern == PATTERN_FRAME_TIMER) {
         pattern_frame = 0;
     }
 }
@@ -640,25 +852,54 @@ int main(int argc, char *argv[])
                 cancel_video_preview();
             else if (pressed & PAD_TRIANGLE)
                 preview_next_video_mode();
+        } else if (flicker_warning) {
+            if (pressed & (PAD_CIRCLE | PAD_SQUARE)) {
+                flicker_warning = 0;
+            } else if (pressed & PAD_CROSS) {
+                flicker_warning = 0;
+                flicker_acknowledged = 1;
+                select_pattern(PATTERN_FLICKER);
+                menu_open = 0;
+            }
         } else if (menu_open) {
             if (pressed & PAD_UP)
                 move_menu_selection(-1);
             if (pressed & PAD_DOWN)
                 move_menu_selection(1);
-            if (pressed & (PAD_LEFT | PAD_RIGHT))
-                switch_menu_column();
+            if (pressed & PAD_LEFT)
+                switch_menu_category(-1);
+            else if (pressed & PAD_RIGHT)
+                switch_menu_category(1);
             if (pressed & PAD_CROSS) {
                 select_pattern(menu_selection);
-                menu_open = 0;
+                if (!flicker_warning)
+                    menu_open = 0;
             } else if (pressed & (PAD_CIRCLE | PAD_SQUARE)) {
                 menu_open = 0;
             }
         } else {
-            if (pressed & (PAD_RIGHT | PAD_CROSS)) select_pattern(pattern + 1);
             if (pressed & PAD_LEFT) select_pattern(pattern - 1);
-            if (pressed & PAD_UP) adjust_dynamic_pattern(1);
-            if (pressed & PAD_DOWN) adjust_dynamic_pattern(-1);
-            if ((pressed & PAD_START) && pattern >= FIRST_DYNAMIC_PATTERN)
+            else if (pressed & (PAD_RIGHT | PAD_CROSS)) select_pattern(pattern + 1);
+            if (flicker_warning) {
+                old_buttons = now;
+                draw_frame();
+                continue;
+            }
+            if (pressed & PAD_UP) adjust_pattern(1);
+            if (pressed & PAD_DOWN) adjust_pattern(-1);
+            if (pattern == PATTERN_PLUGE && (pressed & (PAD_L1 | PAD_R1))) {
+                const int count = sizeof(ire_levels) / sizeof(ire_levels[0]);
+                const int direction = (pressed & PAD_R1) ? 1 : -1;
+                ire_index = (ire_index + direction + count) % count;
+            }
+            if (pattern == PATTERN_SCROLL_GRID && (pressed & (PAD_L1 | PAD_R1))) {
+                scroll_vertical = (pressed & PAD_R1) != 0;
+                pattern_frame = 0;
+            }
+            if (pattern == PATTERN_DROP_SHADOW && (pressed & (PAD_L1 | PAD_R1)))
+                shadow_flat_background = (pressed & PAD_R1) != 0;
+            if (pressed & PAD_CIRCLE) reset_pattern_setting();
+            if ((pressed & PAD_START) && patterns[pattern].animated)
                 animation_paused = !animation_paused;
             if (pressed & PAD_TRIANGLE) preview_next_video_mode();
             if (pressed & PAD_SQUARE) {
@@ -671,7 +912,7 @@ int main(int argc, char *argv[])
         draw_frame();
         if (mode_confirm_frames > 0 && --mode_confirm_frames == 0)
             apply_video_mode(previous_video_mode);
-        if (!animation_paused && !menu_open && mode_confirm_frames <= 0)
+        if (!animation_paused && !menu_open && !flicker_warning && mode_confirm_frames <= 0)
             ++pattern_frame;
     }
     return 0;

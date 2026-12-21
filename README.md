@@ -13,7 +13,7 @@ kept for compatibility with existing OPL and launcher configurations.
 
 ## Download and run
 
-Download `PS2Grid.elf` from the latest GitHub Release, copy it to a USB drive,
+For the stable build, download `PS2Grid.elf` from the latest GitHub Release, copy it to a USB drive,
 and launch it with wLaunchELF/uLaunchELF. It can also be registered as an OPL
 application.
 
@@ -30,8 +30,8 @@ after ten seconds.
 - 32-pixel geometry grid, centre axes, and circular references
 - 100%, 95%, 90%, 85%, and 80% overscan frames
 - grayscale steps and PLUGE black-level fields
-- 75% colour bars
-- output-pixel-accurate 16x16 checkerboard
+- selectable 75% and 100% colour bars
+- checkerboard with 1, 2, 4, 8, 16, or 32 output pixels per cell
 - convergence crosshatch and cross markers
 - one- and two-pixel vertical and horizontal sharpness fields
 - colour-bleed and chroma alignment bars
@@ -46,10 +46,13 @@ after ten seconds.
 - **Left / Right**: previous or next pattern
 - **Cross**: next pattern
 - **Square**: open or close the pattern menu
-- **Up / Down**, **Left / Right**, then **Cross**: select a pattern in the
-  two-column menu
+- In the menu, **Left / Right** changes the category, **Up / Down** selects
+  a pattern, and **Cross** opens it
 - **Circle**: close the pattern menu without changing the pattern
-- **Up / Down** on Scroll Grid or Flicker: adjust speed or frame period
+- **Up / Down**: change the primary setting shown in the help
+- **L1 / R1**: select nominal IRE fields in PLUGE, the Scroll Grid axis, or
+  the Drop Shadow background
+- **Circle** in an adjustable pattern: restore its defaults
 - **Start** on a dynamic pattern: pause or resume animation
 - **Triangle**: preview the next video mode
 - **Cross / Circle** during mode preview: keep or restore the mode
@@ -58,8 +61,8 @@ after ten seconds.
 
 ## Build
 
-The included GitHub Actions workflow builds and validates the ELF with the
-official `ps2dev/ps2dev` container. A local ps2dev environment with PS2SDK and
+The GitHub Actions workflow builds and validates the ELF with the PS2DEV
+v2.0.0 release archive and verifies its SHA-256. A local environment with PS2SDK and
 gsKit can also build it by running `make`.
 
 ## Feedback and compatibility reports
@@ -70,6 +73,9 @@ display model, and tested video modes. These details are essential for useful
 compatibility results.
 
 ## Project status
+
+Version 1.4 was tested by the project owner on a physical PlayStation 2 and
+CRT, with no issues reported during the release-candidate check.
 
 Version 1.3 has been successfully tested by the project owner on a physical
 PlayStation 2 connected to a JVC AV-2130SE CRT television. All 17 patterns, the

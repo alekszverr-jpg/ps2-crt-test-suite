@@ -4,7 +4,7 @@ This roadmap describes the intended direction of the project. It is not a
 fixed release schedule: priorities may change after hardware testing and user
 feedback.
 
-The current stable release is **v1.3**. Development remains focused on safe SD
+The current stable release is **v1.4**. Development remains focused on safe SD
 video modes, useful measurements, predictable controls, and a single
 self-contained ELF.
 
@@ -18,59 +18,64 @@ self-contained ELF.
   forms, and maintenance work.
 - [x] **v1.3** — Scroll Grid, Drop Shadow, Flicker, Frame Timer, dynamic
   controls, pause, and the two-column menu.
+- [x] **v1.4** — interactive calibration, categorized menu, pattern help,
+  safety confirmation, and reproducible build configuration.
 
 Version 1.3 was successfully tested on a physical PlayStation 2 connected to a
 JVC AV-2130SE CRT television in PAL 576i, PAL 288p, NTSC 480i, and NTSC 240p.
 
 ## v1.4 — Interactive calibration
 
-The next main release will turn several fixed patterns into adjustable tools.
+Version 1.4 turns several fixed patterns into adjustable tools.
 The goal is to improve practical calibration value without making the program
 harder to operate.
 
 ### Adjustable patterns
 
-- [ ] Checkerboard cell sizes: 1, 2, 4, 8, 16, and 32 output pixels.
-- [ ] Selectable full-field brightness levels.
-- [ ] Adjustable convergence-grid spacing.
-- [ ] 75% and 100% colour bars.
-- [ ] Additional PLUGE and IRE reference levels.
-- [ ] Horizontal and vertical Scroll Grid directions.
-- [ ] Drop Shadow speed and background controls.
-- [ ] Per-pattern reset to safe defaults.
-- [ ] On-screen display of the active parameter values.
+- [x] Checkerboard cell sizes: 1, 2, 4, 8, 16, and 32 output pixels.
+- [x] Selectable full-field brightness levels.
+- [x] Adjustable convergence-grid spacing.
+- [x] 75% and 100% colour bars.
+- [x] Additional PLUGE levels and nominal 0–100 IRE reference fields.
+- [x] Horizontal and vertical Scroll Grid directions.
+- [x] Drop Shadow speed and background controls.
+- [x] Per-pattern reset to safe defaults.
+- [x] On-screen display of the active parameter values.
 
-Proposed common controls are **Up/Down** for the primary parameter,
+Common controls are **Up/Down** for the primary parameter,
 **L1/R1** for a secondary parameter, **Start** for pause, and **Circle** for
-reset. Controls will remain context-sensitive and will be shown on screen.
+reset. Controls are context-sensitive and shown on screen.
 
 ### Navigation and help
 
-- [ ] Organize patterns into Geometry, Color, Sharpness, Motion, and Utility
+- [x] Organize patterns into Geometry, Color, Sharpness, Motion, and Utility
   categories.
-- [ ] Add a short purpose and usage description for every pattern.
-- [ ] Show a first-use safety warning before the Flicker test.
-- [ ] Keep every existing pattern reachable with a controller only.
+- [x] Add a short purpose and usage description for every pattern.
+- [x] Show a first-use safety warning before the Flicker test.
+- [x] Keep every existing pattern reachable with a controller only.
 
 ### Technical foundation
 
-- [ ] Replace the large pattern switch with a descriptor table containing the
-  pattern name, category, draw function, update function, and controls.
-- [ ] Remove hard-coded dynamic-pattern indices.
-- [ ] Store the application version in one central location.
-- [ ] Enable and resolve useful compiler warnings, including `-Wall` and
+- [x] Replace the drawing switch with a descriptor table for names,
+  descriptions, categories, drawing, and animation capability.
+- [x] Remove hard-coded dynamic-pattern indices.
+- [x] Store the application version in one central location.
+- [x] Enable and resolve useful compiler warnings, including `-Wall` and
   `-Wextra` where supported by the PS2 toolchain.
-- [ ] Pin the CI toolchain/container to a known version for reproducible builds.
+- [x] Pin the CI toolchain to a release archive and SHA-256 checksum.
 
 ### v1.4 acceptance criteria
+
+The owner reported no issues in the release-candidate hardware check.
+Individual regression results have yet to be recorded for the detailed items below.
 
 - [ ] Existing v1.3 patterns and controls pass regression testing.
 - [ ] PAL 576i, PAL 288p, NTSC 480i, and NTSC 240p all work.
 - [ ] Mode confirmation, manual rollback, and ten-second automatic rollback
   remain reliable.
 - [ ] Dynamic patterns pause, resume, reset, and change parameters correctly.
-- [ ] The ELF remains self-contained and requires no external assets.
-- [ ] The release candidate is tested on a physical PlayStation 2 and CRT.
+- [x] The ELF remains self-contained and requires no external assets.
+- [x] The release candidate is tested on a physical PlayStation 2 and CRT.
 
 ## v1.5 — Timing and audio/video synchronization
 

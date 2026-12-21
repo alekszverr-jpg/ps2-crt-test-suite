@@ -2,6 +2,15 @@
 
 All notable changes to PS2 CRT Test Suite are documented here.
 
+## [1.4] - 2026-12-21
+
+- Added adjustable checkerboard, PLUGE and nominal IRE fields, colour bars,
+  convergence, and full-screen colours.
+- Added vertical scrolling, Drop Shadow controls, and per-pattern reset.
+- Grouped all 17 patterns into categories with in-menu descriptions.
+- Added confirmation before the first Flicker test of each session.
+- Centralized the version and pinned the PS2DEV release archive in CI.
+
 ## [1.3] - 2026-07-15
 
 - Added Scroll Grid with six selectable speeds and both directions.
@@ -45,6 +54,7 @@ All notable changes to PS2 CRT Test Suite are documented here.
 
 - Initial public release with five calibration patterns.
 
+[1.4]: https://github.com/alekszverr-jpg/ps2-crt-test-suite/compare/v1.3...v1.4
 [1.3]: https://github.com/alekszverr-jpg/ps2-crt-test-suite/compare/v1.2.2...v1.3
 [1.2.2]: https://github.com/alekszverr-jpg/ps2-crt-test-suite/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/alekszverr-jpg/ps2-crt-test-suite/compare/v1.2...v1.2.1
