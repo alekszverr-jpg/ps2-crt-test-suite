@@ -77,10 +77,10 @@ Individual regression results have yet to be recorded for the detailed items bel
 - [x] The ELF remains self-contained and requires no external assets.
 - [x] The release candidate is tested on a physical PlayStation 2 and CRT.
 
-## v1.5 — Timing and audio/video synchronization
+## v1.5 — Timing, audio/video synchronization, and signal calibration
 
-This milestone will focus on measurements that benefit from camera capture and
-audio output.
+This milestone will focus on timing measurements, audio output, and component
+video signal calibration.
 
 - [ ] Tie the Frame Timer directly to VSYNC and show the detected 50/60 Hz
   cadence.
@@ -88,6 +88,9 @@ audio output.
 - [ ] Add a camera-friendly timer mode with large binary frame indicators.
 - [ ] Add left/right channel, mono, phase, and reference-tone audio tests.
 - [ ] Add a synchronized flash and sound test for estimating A/V latency.
+- [ ] Add SMPTE color bars for component (YPbPr) gain calibration, alongside
+  the existing EBU-style bars. Verify the pattern and signal levels on
+  compatible hardware (requested in [issue #4](https://github.com/alekszverr-jpg/ps2-crt-test-suite/issues/4)).
 
 Timing claims will be documented carefully and validated on real hardware
 before release.
