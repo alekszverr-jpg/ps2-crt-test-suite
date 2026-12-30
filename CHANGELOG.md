@@ -2,6 +2,19 @@
 
 All notable changes to PS2 CRT Test Suite are documented here.
 
+## [1.5] - 2026-12-30
+
+- Add SMPTE EG 1-style color bars with 75% and 100% levels, based on
+  [jrupinski's contribution](https://github.com/jrupinski/ps2-crt-test-suite-smpte/commit/46b38e38fd01bba3aa1792b0fba4849cd8a601c0).
+
+- Count vertical blank interrupts in Frame Timer and report missed updates.
+- Add a 16-bit binary camera view and nominal video refresh rate.
+- Add stereo channel, mono, opposite-phase, and sine-wave reference tests.
+- Add a repeating flash and sound pulse test for relative A/V timing.
+- Embed PS2SDK audio modules to retain a standalone ELF.
+- Fix audio startup, pulse buffering, and shutdown issues found during
+  physical console testing.
+
 ## [1.4] - 2026-12-21
 
 - Added adjustable checkerboard, PLUGE and nominal IRE fields, colour bars,
@@ -54,6 +67,7 @@ All notable changes to PS2 CRT Test Suite are documented here.
 
 - Initial public release with five calibration patterns.
 
+[1.5]: https://github.com/alekszverr-jpg/ps2-crt-test-suite/compare/v1.4...v1.5
 [1.4]: https://github.com/alekszverr-jpg/ps2-crt-test-suite/compare/v1.3...v1.4
 [1.3]: https://github.com/alekszverr-jpg/ps2-crt-test-suite/compare/v1.2.2...v1.3
 [1.2.2]: https://github.com/alekszverr-jpg/ps2-crt-test-suite/compare/v1.2.1...v1.2.2

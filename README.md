@@ -74,6 +74,33 @@ compatibility results.
 
 ## Project status
 
+### v1.5 tests
+
+Color Bars supports EBU-style (L1) and SMPTE EG 1-style (R1) layouts at
+nominal 75% or 100% (Up/Down). Circle restores EBU-style 75%.
+The SMPTE layout includes approximate RGB -I/+Q patches and clipped
+below-black PLUGE. Hide help with Select to see the full pattern.
+Thanks to [jrupinski](https://github.com/jrupinski) for the SMPTE implementation.
+
+Open Utility in the pattern menu. Frame Timer uses VBlank interrupts, displays
+the nominal refresh rate, and counts skipped updates. L1 selects the normal
+view, R1 selects the 16-bit binary camera view. Start pauses and Circle resets.
+
+Audio Test uses L1/R1 to select left, right, in-phase mono or opposite-phase
+stereo, and Up/Down to select 100, 440, 1000 or 4000 Hz. Start toggles playback.
+Use low listening volume initially.
+
+A/V Sync repeats a short white flash and a 1 kHz pulse about once per second.
+Start toggles the test; Circle resets. The sound is requested after the video
+flip, and the PS2 audio pipeline introduces an unmeasured source offset.
+Treat recordings as relative A/V timing comparisons until that offset is
+measured. Interlaced modes count vertical blanks (fields).
+
+Both sound tests stop when opening the menu, changing pattern or video mode,
+or exiting. The project owner checked the v1.5 release candidate on a
+physical PS2 and CRT, and confirmed audio playback and exit after fixes.
+Detailed timing accuracy and component signal levels remain unmeasured.
+
 Version 1.4 was tested by the project owner on a physical PlayStation 2 and
 CRT, with no issues reported during the release-candidate check.
 

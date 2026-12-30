@@ -3,3 +3,5 @@
 *.elf.sha256
 gh-auth.*
 release/
+audsrv_irx.c
+freesd_irx.c

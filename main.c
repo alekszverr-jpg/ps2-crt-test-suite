@@ -10,13 +10,14 @@
 #include <string.h>
 
 #include "version.h"
+#include "audio_test.h"
 
 enum {
     PATTERN_GEOMETRY, PATTERN_OVERSCAN, PATTERN_PLUGE, PATTERN_COLOR_BARS,
     PATTERN_CHECKER, PATTERN_CONVERGENCE, PATTERN_SHARPNESS, PATTERN_COLOR_BLEED,
     PATTERN_WHITE, PATTERN_GRAY, PATTERN_RED, PATTERN_GREEN, PATTERN_BLUE,
     PATTERN_SCROLL_GRID, PATTERN_DROP_SHADOW, PATTERN_FLICKER, PATTERN_FRAME_TIMER,
-    PATTERN_COUNT
+    PATTERN_AUDIO_TEST, PATTERN_AV_SYNC, PATTERN_COUNT
 };
 #define FIRST_FULL_FIELD PATTERN_WHITE
 #define FULL_FIELD_COUNT (PATTERN_BLUE - PATTERN_WHITE + 1)
@@ -61,6 +62,55 @@ static int previous_video_mode;
 static int mode_confirm_frames;
 static unsigned int pattern_frame;
 static int animation_paused;
+static volatile unsigned int vsync_count;
+static int vsync_handler_id = -1;
+static unsigned int last_vsync;
+static unsigned int timer_missed;
+static int timer_camera;
+static int audio_status; /* 0 uninitialized, 1 ready, -1 unavailable */
+static int audio_channel = AUDIO_MONO;
+static int audio_frequency_index = 1;
+static const int audio_frequencies[] = {100, 440, 1000, 4000};
+static const char *const audio_channels[] = {"LEFT ONLY", "RIGHT ONLY", "MONO IN PHASE", "STEREO ANTI PHASE"};
+static int audio_enabled;
+static int av_pulse_pending;
+static unsigned int av_last_cycle = ~0u;
+
+static int on_vblank(int cause)
+{
+    (void)cause;
+    ++vsync_count;
+    ExitHandler();
+    return 0;
+}
+
+static int audio_pattern(void)
+{
+    return pattern == PATTERN_AUDIO_TEST || pattern == PATTERN_AV_SYNC;
+}
+
+static void stop_test_audio(void)
+{
+    audio_enabled = 0;
+    av_pulse_pending = 0;
+    audio_test_stop();
+}
+
+static void toggle_test_audio(void)
+{
+    if (audio_enabled) {
+        stop_test_audio();
+        return;
+    }
+    if (!audio_status)
+        audio_status = audio_test_init() == 0 ? 1 : -1;
+    if (audio_status == 1) {
+        audio_enabled = 1;
+        pattern_frame = 0;
+        av_last_cycle = ~0u;
+        last_vsync = vsync_count;
+    }
+}
 static int scroll_speed_index = DEFAULT_SCROLL_SPEED_INDEX;
 static int scroll_vertical;
 static int flicker_period_index;
@@ -76,6 +126,7 @@ static u32 checker_pixels[CHECKER_TILE_SIZE * CHECKER_TILE_SIZE] __attribute__((
 static int shadow_speed_index = 1;
 static int shadow_flat_background;
 static int color_bars_full_amplitude;
+static int color_bars_smpte;
 static int convergence_spacing = CONVERGENCE_DEFAULT_SPACING;
 static const int field_default_levels[FULL_FIELD_COUNT] = {255,128,255,255,255};
 static int field_levels[FULL_FIELD_COUNT] = {255,128,255,255,255};
@@ -259,9 +310,39 @@ static void draw_pluge(int w, int h)
     }
 }
 
+/* SMPTE EG 1-style layout contributed by jrupinski.
+ * The -I/+Q patches are RGB approximations; below-black PLUGE is clipped. */
+static void draw_smpte_bars(int w, int h, int level)
+{
+    const int c[7][3] = {
+        {level,level,level},{level,level,0},{0,level,level},{0,level,0},
+        {level,0,level},{level,0,0},{0,0,level}
+    };
+    const float top_end = h * 2.0f / 3.0f;
+    const float bottom_start = h * 0.75f;
+    int i;
+    for (i = 0; i < 7; ++i) {
+        const float left = (float)i*w/7;
+        const float right = (float)(i+1)*w/7;
+        rect(left, 0, right, top_end, rgb(c[i][0],c[i][1],c[i][2]));
+        if (!(i & 1))
+            rect(left, top_end, right, bottom_start,
+                 rgb(c[6-i][0],c[6-i][1],c[6-i][2]));
+    }
+    rect(0, bottom_start, w*5/28.0f, h, rgb(0,14,56));
+    rect(w*5/28.0f, bottom_start, w*10/28.0f, h, rgb(255,255,255));
+    rect(w*10/28.0f, bottom_start, w*15/28.0f, h, rgb(32,0,87));
+    /* The -4% and reference-black patches both render as cleared black. */
+    rect(w*17/21.0f, bottom_start, w*6/7.0f, h, rgb(10,10,10));
+}
+
 static void draw_color_bars(int w, int h)
 {
     const int level = color_bars_full_amplitude ? 255 : 191;
+    if (color_bars_smpte) {
+        draw_smpte_bars(w, h, level);
+        return;
+    }
     const int c[8][3] = {
         {level,level,level},{level,level,0},{0,level,level},{0,level,0},
         {level,0,level},{level,0,0},{0,0,level},{0,0,0}
@@ -465,11 +546,30 @@ static void draw_frame_timer(int w, int h)
     char frame_text[12] = "FRAME 00000";
     char second_text[12] = "SECOND 0000";
     char tick_text[8] = "TICK 00";
+    char rate_text[] = "NOMINAL 00 HZ";
+    char missed_text[] = "MISSED 00000";
     int i;
     format_number(frame_text + 6, pattern_frame % 100000u, 5);
     format_number(second_text + 7, (pattern_frame / refresh) % 10000u, 4);
     format_number(tick_text + 5, frame_in_second, 2);
+    format_number(rate_text + 8, refresh, 2);
+    memcpy(rate_text + 10, " HZ", 4);
+    format_number(missed_text + 7, timer_missed % 100000u, 5);
     rect(0, 0, w, h, rgb(8,8,8));
+    text(32, 20, rate_text, 2, rgb(255,220,50));
+    text(32, 280, vsync_handler_id >= 0 ? missed_text : "VSYNC COUNTER UNAVAILABLE", 2, rgb(255,220,50));
+    if (timer_camera) {
+        for (i = 0; i < 16; ++i) {
+            const int x = 48 + (i % 8) * 68;
+            const int y = 62 + (i / 8) * 90;
+            rect(x, y, x + 58, y + 74,
+                 (pattern_frame & (1u << (15 - i))) ? rgb(255,255,255) : rgb(0,0,0));
+            outline(x, y, x + 58, y + 74, rgb(100,100,100));
+        }
+        text(32, 316, frame_text, 3, rgb(255,255,255));
+        text(32, 350, "16 BIT COUNTER  MSB TOP LEFT", 2, rgb(180,180,180));
+        return;
+    }
     for (i = 0; i < 10; ++i) {
         const int x = 45 + i * 55;
         char digit[2] = {(char)('0' + i), 0};
@@ -485,6 +585,38 @@ static void draw_frame_timer(int w, int h)
          (pattern_frame * 4u) % (unsigned int)w + 6, h - 82, rgb(255,80,80));
     rect(w - 80, 18, w - 18, 80,
          (frame_in_second == 0) ? rgb(255,255,255) : rgb(25,25,25));
+}
+
+static void draw_audio_test(int w, int h)
+{
+    char frequency[] = "0000 HZ";
+    char digits[5];
+    format_number(digits, (unsigned int)audio_frequencies[audio_frequency_index], 4);
+    memcpy(frequency, digits, 4);
+    rect(0, 0, w, h, rgb(12,12,12));
+    text(40, 54, audio_channels[audio_channel], 3, rgb(255,255,255));
+    text(40, 102, frequency, 3, rgb(255,220,50));
+    rect(64, 170, 290, 264, audio_enabled && audio_channel != AUDIO_RIGHT ? rgb(35,120,70) : rgb(35,35,35));
+    rect(350, 170, 576, 264, audio_enabled && audio_channel != AUDIO_LEFT ? rgb(35,120,70) : rgb(35,35,35));
+    text(136, 204, "LEFT", 3, rgb(255,255,255));
+    text(422, 204, "RIGHT", 3, rgb(255,255,255));
+    text(40, 316, audio_status < 0 ? audio_test_error() :
+         audio_enabled ? "TONE ON  START STOP" : "TONE OFF  START PLAY", 2, rgb(255,220,50));
+}
+
+static void draw_av_sync(int w, int h)
+{
+    const unsigned int refresh = current_video_mode()->refresh_hz;
+    const unsigned int cycle = pattern_frame / refresh;
+    const int flash = audio_enabled && (pattern_frame % refresh < 3 || cycle != av_last_cycle);
+    rect(0, 0, w, h, rgb(12,12,12));
+    rect(100, 74, w - 100, 300, flash ? rgb(255,255,255) : rgb(30,30,30));
+    if (audio_enabled && cycle != av_last_cycle && !menu_open && !mode_confirm_frames) {
+        av_pulse_pending = 1;
+        av_last_cycle = cycle;
+    }
+    text(40, 330, audio_status < 0 ? audio_test_error() :
+         audio_enabled ? "PULSE EACH SECOND" : "START TO RUN A/V SYNC", 2, rgb(255,220,50));
 }
 
 static void draw_pause_badge(int w)
@@ -528,7 +660,9 @@ static const Pattern patterns[PATTERN_COUNT] = {
     [PATTERN_SCROLL_GRID] = {"SCROLL GRID", "CHECK SCROLLING FOR JUDDER OR SMEAR", MOTION, draw_scroll_grid, 0, 1},
     [PATTERN_DROP_SHADOW] = {"DROP SHADOW", "CHECK THE ALTERNATING SHADOW", MOTION, draw_drop_shadow, 0, 1},
     [PATTERN_FLICKER] = {"FLICKER", "COMPARE STATIC AND FLASHING FIELDS", MOTION, draw_flicker, 0, 1},
-    [PATTERN_FRAME_TIMER] = {"FRAME TIMER", "RECORD THE COUNTERS WITH A CAMERA", UTILITY, draw_frame_timer, 0, 1}
+    [PATTERN_FRAME_TIMER] = {"FRAME TIMER", "RECORD THE COUNTERS WITH A CAMERA", UTILITY, draw_frame_timer, 0, 1},
+    [PATTERN_AUDIO_TEST] = {"AUDIO TEST", "CHECK CHANNELS PHASE AND TONE", UTILITY, draw_audio_test, 0, 0},
+    [PATTERN_AV_SYNC] = {"A/V SYNC", "RECORD FLASH AND SOUND TOGETHER", UTILITY, draw_av_sync, 0, 0}
 };
 
 static void draw_pattern_menu(int ui_scale)
@@ -603,9 +737,12 @@ static void draw_frame(void)
             memcpy(hint + 5, digits, 2);
             text(16, h - 35, hint, ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_COLOR_BARS) {
-            text(16, h - 35, color_bars_full_amplitude ?
-                 "100%  UP/DOWN ADJUST  CIRCLE RESET" :
-                 "75%  UP/DOWN ADJUST  CIRCLE RESET", ui_scale, rgb(180,180,180));
+            char hint[] = "EBU   L1/R1  75%  UP/DOWN  CIRCLE RESET";
+            if (color_bars_smpte)
+                memcpy(hint, "SMPTE", 5);
+            if (color_bars_full_amplitude)
+                memcpy(hint + 13, "100%", 4);
+            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_CONVERGENCE) {
             char hint[] = "STEP 00  UP/DOWN ADJUST  CIRCLE RESET";
             char digits[3];
@@ -632,7 +769,11 @@ static void draw_frame(void)
         } else if (pattern == PATTERN_FLICKER) {
             text(16, h - 35, "UP/DOWN PERIOD  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_FRAME_TIMER) {
-            text(16, h - 35, "START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+            text(16, h - 35, "L1/R1 VIEW  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_AUDIO_TEST) {
+            text(16, h - 35, "UP/DOWN HZ  L1/R1 CHANNEL  START ON/OFF", ui_scale, rgb(180,180,180));
+        } else if (pattern == PATTERN_AV_SYNC) {
+            text(16, h - 35, "START ON/OFF  CIRCLE RESET", ui_scale, rgb(180,180,180));
         } else {
             text(16, h - 35, test->description, ui_scale, rgb(180,180,180));
         }
@@ -660,6 +801,13 @@ static void draw_frame(void)
     }
     gsKit_queue_exec(gs);
     gsKit_sync_flip(gs);
+    if (av_pulse_pending) {
+        av_pulse_pending = 0;
+        if (audio_test_pulse() < 0) {
+            stop_test_audio();
+            audio_status = -1;
+        }
+    }
 }
 
 static void init_video(void)
@@ -695,9 +843,15 @@ static void init_video(void)
 
 static void apply_video_mode(int index)
 {
+    stop_test_audio();
     gsKit_deinit_global(gs);
     video_mode_index = index;
     init_video();
+    last_vsync = vsync_count;
+    if (pattern == PATTERN_FRAME_TIMER) {
+        pattern_frame = 0;
+        timer_missed = 0;
+    }
 }
 
 static void preview_next_video_mode(void)
@@ -722,7 +876,10 @@ static void select_pattern(int index)
         return;
     }
     pattern = next;
+    stop_test_audio();
     pattern_frame = 0;
+    timer_missed = 0;
+    last_vsync = vsync_count;
     animation_paused = 0;
 }
 
@@ -773,6 +930,8 @@ static void adjust_pattern(int direction)
     } else if (pattern == PATTERN_FLICKER) {
         flicker_period_index = (flicker_period_index + direction + 4) % 4;
         pattern_frame = 0;
+    } else if (pattern == PATTERN_AUDIO_TEST) {
+        audio_frequency_index = (audio_frequency_index + direction + 4) % 4;
     }
 }
 
@@ -783,9 +942,10 @@ static void reset_pattern_setting(void)
         ire_index = 0;
     } else if (pattern == PATTERN_CHECKER)
         checker_index = DEFAULT_CHECKER_INDEX;
-    else if (pattern == PATTERN_COLOR_BARS)
+    else if (pattern == PATTERN_COLOR_BARS) {
         color_bars_full_amplitude = 0;
-    else if (pattern == PATTERN_CONVERGENCE)
+        color_bars_smpte = 0;
+    } else if (pattern == PATTERN_CONVERGENCE)
         convergence_spacing = CONVERGENCE_DEFAULT_SPACING;
     else if (is_full_field(pattern))
         field_levels[pattern - FIRST_FULL_FIELD] = field_default_levels[pattern - FIRST_FULL_FIELD];
@@ -801,6 +961,14 @@ static void reset_pattern_setting(void)
         flicker_period_index = 0;
         pattern_frame = 0;
     } else if (pattern == PATTERN_FRAME_TIMER) {
+        pattern_frame = 0;
+        timer_missed = 0;
+        timer_camera = 0;
+        last_vsync = vsync_count;
+    } else if (audio_pattern()) {
+        stop_test_audio();
+        audio_channel = AUDIO_MONO;
+        audio_frequency_index = 1;
         pattern_frame = 0;
     }
 }
@@ -823,12 +991,33 @@ static void init_pad(void)
     padPortOpen(0, 0, pad_buffer);
 }
 
+static void draw_exit_status(const char *stage)
+{
+    gsKit_clear(gs, rgb(0,0,0));
+    text(64, 180, "RETURNING TO PS2 BROWSER", 2, rgb(255,255,255));
+    text(64, 224, stage, 2, rgb(255,220,50));
+    gsKit_queue_exec(gs);
+    gsKit_sync_flip(gs);
+}
+
 static void exit_app(void)
 {
+    draw_exit_status("STOPPING AUDIO");
+    audio_enabled = 0;
+    av_pulse_pending = 0;
+    audio_test_quit();
+    draw_exit_status("REMOVING VSYNC HANDLER");
+    if (vsync_handler_id >= 0) {
+        DisableIntc(INTC_VBLANK_S);
+        RemoveIntcHandler(INTC_VBLANK_S, vsync_handler_id);
+        vsync_handler_id = -1;
+    }
+    draw_exit_status("CLOSING CONTROLLER");
     padPortClose(0, 0);
     padEnd();
+    draw_exit_status("RETURNING TO SYSTEM");
     gsKit_deinit_global(gs);
-    SifExitRpc();
+    /* Exit terminates the PS2SDK libraries before invoking the kernel exit. */
     Exit(0);
 }
 
@@ -840,6 +1029,10 @@ int main(int argc, char *argv[])
     previous_video_mode = video_mode_index;
     init_pad();
     init_video();
+    vsync_handler_id = AddIntcHandler(INTC_VBLANK_S, on_vblank, 0);
+    if (vsync_handler_id >= 0)
+        EnableIntc(INTC_VBLANK_S);
+    last_vsync = vsync_count;
     for (;;) {
         unsigned int now = read_buttons();
         unsigned int pressed = now & ~old_buttons;
@@ -898,22 +1091,52 @@ int main(int argc, char *argv[])
             }
             if (pattern == PATTERN_DROP_SHADOW && (pressed & (PAD_L1 | PAD_R1)))
                 shadow_flat_background = (pressed & PAD_R1) != 0;
+            if (pattern == PATTERN_COLOR_BARS && (pressed & (PAD_L1 | PAD_R1)))
+                color_bars_smpte = (pressed & PAD_R1) != 0;
+            if (pattern == PATTERN_FRAME_TIMER && (pressed & (PAD_L1 | PAD_R1)))
+                timer_camera = (pressed & PAD_R1) != 0;
+            if (pattern == PATTERN_AUDIO_TEST && (pressed & (PAD_L1 | PAD_R1)))
+                audio_channel = (audio_channel + ((pressed & PAD_R1) ? 1 : -1) + AUDIO_CHANNEL_COUNT) % AUDIO_CHANNEL_COUNT;
             if (pressed & PAD_CIRCLE) reset_pattern_setting();
             if ((pressed & PAD_START) && patterns[pattern].animated)
                 animation_paused = !animation_paused;
+            if ((pressed & PAD_START) && audio_pattern())
+                toggle_test_audio();
             if (pressed & PAD_TRIANGLE) preview_next_video_mode();
             if (pressed & PAD_SQUARE) {
+                stop_test_audio();
                 menu_selection = pattern;
                 menu_open = 1;
             }
             if (pressed & PAD_SELECT) show_help = !show_help;
         }
         old_buttons = now;
+        if (pattern == PATTERN_AUDIO_TEST && audio_enabled &&
+            audio_test_tone(audio_channel, audio_frequencies[audio_frequency_index]) < 0) {
+            stop_test_audio();
+            audio_status = -1;
+        }
         draw_frame();
+        if (pattern == PATTERN_AV_SYNC && audio_enabled &&
+            audio_test_pulse_update() < 0) {
+            stop_test_audio();
+            audio_status = -1;
+        }
+        const unsigned int current_vsync = vsync_count;
+        const unsigned int elapsed = current_vsync - last_vsync;
+        last_vsync = current_vsync;
         if (mode_confirm_frames > 0 && --mode_confirm_frames == 0)
             apply_video_mode(previous_video_mode);
-        if (!animation_paused && !menu_open && !flicker_warning && mode_confirm_frames <= 0)
-            ++pattern_frame;
+        if (!animation_paused && !menu_open && !flicker_warning && mode_confirm_frames <= 0) {
+            if (pattern == PATTERN_FRAME_TIMER || pattern == PATTERN_AV_SYNC) {
+                const unsigned int ticks = vsync_handler_id >= 0 ? elapsed : 1;
+                pattern_frame += ticks;
+                if (pattern == PATTERN_FRAME_TIMER && ticks > 1)
+                    timer_missed += ticks - 1;
+            } else {
+                ++pattern_frame;
+            }
+        }
     }
     return 0;
 }

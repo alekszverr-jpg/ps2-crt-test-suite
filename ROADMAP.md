@@ -4,7 +4,7 @@ This roadmap describes the intended direction of the project. It is not a
 fixed release schedule: priorities may change after hardware testing and user
 feedback.
 
-The current stable release is **v1.4**. Development remains focused on safe SD
+The current stable release is **v1.5**. Development remains focused on safe SD
 video modes, useful measurements, predictable controls, and a single
 self-contained ELF.
 
@@ -20,6 +20,8 @@ self-contained ELF.
   controls, pause, and the two-column menu.
 - [x] **v1.4** — interactive calibration, categorized menu, pattern help,
   safety confirmation, and reproducible build configuration.
+- [x] **v1.5** — VBlank timing, camera counter, audio tests, A/V sync,
+  and SMPTE-style color bars.
 
 Version 1.3 was successfully tested on a physical PlayStation 2 connected to a
 JVC AV-2130SE CRT television in PAL 576i, PAL 288p, NTSC 480i, and NTSC 240p.
@@ -79,21 +81,24 @@ Individual regression results have yet to be recorded for the detailed items bel
 
 ## v1.5 — Timing, audio/video synchronization, and signal calibration
 
-This milestone will focus on timing measurements, audio output, and component
+This milestone focuses on timing measurements, audio output, and component
 video signal calibration.
 
-- [ ] Tie the Frame Timer directly to VSYNC and show the detected 50/60 Hz
-  cadence.
-- [ ] Detect and display missed or delayed updates where practical.
-- [ ] Add a camera-friendly timer mode with large binary frame indicators.
-- [ ] Add left/right channel, mono, phase, and reference-tone audio tests.
-- [ ] Add a synchronized flash and sound test for estimating A/V latency.
-- [ ] Add SMPTE color bars for component (YPbPr) gain calibration, alongside
-  the existing EBU-style bars. Verify the pattern and signal levels on
-  compatible hardware (requested in [issue #4](https://github.com/alekszverr-jpg/ps2-crt-test-suite/issues/4)).
+- [x] Tie the Frame Timer to VBlank interrupts and show the nominal 50/60 Hz
+  cadence of the selected mode.
+- [x] Detect and display missed updates where practical.
+- [x] Add a camera-friendly timer mode with large binary frame indicators.
+- [x] Add left/right channel, mono, phase, and reference-tone audio tests.
+- [x] Add a flash and sound test for estimating A/V latency.
+- [x] Add SMPTE-style color bars for component (YPbPr) gain calibration,
+  alongside the existing EBU-style bars (requested in
+  [issue #4](https://github.com/alekszverr-jpg/ps2-crt-test-suite/issues/4)).
+- [ ] Verify SMPTE-style bars and signal levels on compatible hardware.
 
-Timing claims will be documented carefully and validated on real hardware
-before release.
+The project owner tested the release candidate on physical hardware and
+confirmed that audio playback and exit worked after fixes. Quantitative
+timing accuracy, source-side flash-to-sound offset, and component signal
+levels remain to be measured.
 
 ## Future candidates
 

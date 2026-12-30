@@ -1,6 +1,6 @@
 #ifndef PS2_CRT_VERSION_H
 #define PS2_CRT_VERSION_H
 
-#define APP_VERSION "1.4"
+#define APP_VERSION "1.5"
 
 #endif
