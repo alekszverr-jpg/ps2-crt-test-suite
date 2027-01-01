@@ -2,6 +2,22 @@
 
 All notable changes to PS2 CRT Test Suite are documented here.
 
+## 1.6-rc.1 (unreleased)
+
+- Add English/Russian language switching in the pattern menu and an embedded
+  Cyrillic 5×7 bitmap font, including Ё/ё. Translate all menu entries, help,
+  timer/audio labels and safety/exit dialogs.
+- Add an About screen with version, license, attribution and repository URL.
+- Render text with pixel-aligned rows and consistent CRT-readable sizing;
+  avoid help showing through modal menus. Keep the four SD modes and pattern
+  geometry/signal values unchanged.
+- Add native input, mode-rollback, localization and rendering regression
+  tests; generate labelled host previews plus PCSX2 screenshots of the exact
+  candidate ELF. PAL and NTSC emulator smoke tests (four modes, rollback,
+  all 19 patterns, menu/locale/About, paused timer and muted audio controls).
+- Do not persist language/preferences yet. Physical PS2 verification of
+  this candidate remains pending.
+
 ## [1.5] - 2026-12-30
 
 - Add SMPTE EG 1-style color bars with 75% and 100% levels, based on

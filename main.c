@@ -7,10 +7,12 @@
 #include <malloc.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "version.h"
 #include "audio_test.h"
+#include "ui_text.h"
 
 enum {
     PATTERN_GEOMETRY, PATTERN_OVERSCAN, PATTERN_PLUGE, PATTERN_COLOR_BARS,
@@ -57,6 +59,7 @@ static int pattern;
 static int show_help = 1;
 static int menu_open;
 static int menu_selection;
+static int about_open;
 static int video_mode_index;
 static int previous_video_mode;
 static int mode_confirm_frames;
@@ -196,59 +199,35 @@ static void circle(float cx, float cy, float rx, float ry, u64 color)
     }
 }
 
-/* Compact 5x7 font. Each byte is one row, most significant five bits used. */
-static const unsigned char *glyph(char c)
-{
-    static const unsigned char blank[7] = {0,0,0,0,0,0,0};
-    static const unsigned char digits[10][7] = {
-        {0x70,0x88,0x98,0xA8,0xC8,0x88,0x70}, {0x20,0x60,0x20,0x20,0x20,0x20,0x70},
-        {0x70,0x88,0x08,0x10,0x20,0x40,0xF8}, {0xF0,0x08,0x08,0x70,0x08,0x08,0xF0},
-        {0x10,0x30,0x50,0x90,0xF8,0x10,0x10}, {0xF8,0x80,0x80,0xF0,0x08,0x08,0xF0},
-        {0x30,0x40,0x80,0xF0,0x88,0x88,0x70}, {0xF8,0x08,0x10,0x20,0x40,0x40,0x40},
-        {0x70,0x88,0x88,0x70,0x88,0x88,0x70}, {0x70,0x88,0x88,0x78,0x08,0x10,0x60}
-    };
-    static const unsigned char letters[26][7] = {
-        {0x70,0x88,0x88,0xF8,0x88,0x88,0x88}, {0xF0,0x88,0x88,0xF0,0x88,0x88,0xF0},
-        {0x70,0x88,0x80,0x80,0x80,0x88,0x70}, {0xE0,0x90,0x88,0x88,0x88,0x90,0xE0},
-        {0xF8,0x80,0x80,0xF0,0x80,0x80,0xF8}, {0xF8,0x80,0x80,0xF0,0x80,0x80,0x80},
-        {0x70,0x88,0x80,0xB8,0x88,0x88,0x78}, {0x88,0x88,0x88,0xF8,0x88,0x88,0x88},
-        {0x70,0x20,0x20,0x20,0x20,0x20,0x70}, {0x38,0x10,0x10,0x10,0x90,0x90,0x60},
-        {0x88,0x90,0xA0,0xC0,0xA0,0x90,0x88}, {0x80,0x80,0x80,0x80,0x80,0x80,0xF8},
-        {0x88,0xD8,0xA8,0xA8,0x88,0x88,0x88}, {0x88,0xC8,0xA8,0x98,0x88,0x88,0x88},
-        {0x70,0x88,0x88,0x88,0x88,0x88,0x70}, {0xF0,0x88,0x88,0xF0,0x80,0x80,0x80},
-        {0x70,0x88,0x88,0x88,0xA8,0x90,0x68}, {0xF0,0x88,0x88,0xF0,0xA0,0x90,0x88},
-        {0x78,0x80,0x80,0x70,0x08,0x08,0xF0}, {0xF8,0x20,0x20,0x20,0x20,0x20,0x20},
-        {0x88,0x88,0x88,0x88,0x88,0x88,0x70}, {0x88,0x88,0x88,0x88,0x88,0x50,0x20},
-        {0x88,0x88,0x88,0xA8,0xA8,0xD8,0x88}, {0x88,0x88,0x50,0x20,0x50,0x88,0x88},
-        {0x88,0x88,0x50,0x20,0x20,0x20,0x20}, {0xF8,0x08,0x10,0x20,0x40,0x80,0xF8}
-    };
-    static const unsigned char dash[7] = {0,0,0,0x70,0,0,0};
-    static const unsigned char slash[7] = {0x08,0x08,0x10,0x20,0x40,0x80,0x80};
-    static const unsigned char plus[7] = {0,0x20,0x20,0xF8,0x20,0x20,0};
-    static const unsigned char dot[7] = {0,0,0,0,0,0x20,0x20};
-    static const unsigned char percent[7] = {0xC8,0xD0,0x10,0x20,0x40,0x58,0x98};
-    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-    if (c >= '0' && c <= '9') return digits[c - '0'];
-    if (c >= 'A' && c <= 'Z') return letters[c - 'A'];
-    if (c == '-') return dash;
-    if (c == '/') return slash;
-    if (c == '+') return plus;
-    if (c == '.') return dot;
-    if (c == '%') return percent;
-    return blank;
-}
-
 static void text(float x, float y, const char *s, int scale, u64 color)
 {
-    for (; *s; ++s, x += 6 * scale) {
-        const unsigned char *g = glyph(*s);
-        int yy, xx;
+    uint32_t codepoint;
+    s = ui_tr(s);
+#ifdef CRT_TEST_TEXT
+    CRT_TEST_TEXT(x, y, s, scale);
+#endif
+    /* GS output may be 224/256 or 448/512 lines. Snap glyph rows to
+     * actual output pixels so fractional logical Y never loses strokes. */
+    const int base_y = (int)floorf(screen_y(y) + 0.5f);
+    const float row_height = fmaxf(1.0f, screen_y((float)scale));
+    int base_x = (int)floorf(x + 0.5f);
+    int edges[8], yy, xx;
+    for (yy = 0; yy <= 7; ++yy)
+        edges[yy] = base_y + (int)floorf(yy * row_height + 0.5f);
+    while ((codepoint = ui_next_codepoint(&s)) != 0) {
+        const unsigned char *g = ui_glyph(codepoint);
         for (yy = 0; yy < 7; ++yy)
             for (xx = 0; xx < 5; ++xx)
                 if (g[yy] & (0x80 >> xx))
-                    rect(x + xx * scale, y + yy * scale,
-                         x + (xx + 1) * scale, y + (yy + 1) * scale, color);
+                    pixel_rect(base_x + xx * scale, edges[yy],
+                               base_x + (xx + 1) * scale, edges[yy + 1], color);
+        base_x += 6 * scale;
     }
+}
+
+static void centered_text(int cx, int y, const char *label, int scale, u64 color)
+{
+    text(cx - ui_text_width(ui_tr(label), scale) / 2, y, label, scale, color);
 }
 
 static void draw_grid(int w, int h)
@@ -464,16 +443,6 @@ static void draw_full_field(int w, int h, int index)
                          index <= 1 || index == 4 ? level : 0));
 }
 
-static void format_number(char *out, unsigned int value, int digits)
-{
-    int i;
-    out[digits] = 0;
-    for (i = digits - 1; i >= 0; --i) {
-        out[i] = (char)('0' + value % 10u);
-        value /= 10u;
-    }
-}
-
 static void draw_scroll_grid(int w, int h)
 {
     const int speed = scroll_speeds[scroll_speed_index];
@@ -543,18 +512,13 @@ static void draw_frame_timer(int w, int h)
 {
     const unsigned int refresh = (unsigned int)current_video_mode()->refresh_hz;
     const unsigned int frame_in_second = pattern_frame % refresh;
-    char frame_text[12] = "FRAME 00000";
-    char second_text[12] = "SECOND 0000";
-    char tick_text[8] = "TICK 00";
-    char rate_text[] = "NOMINAL 00 HZ";
-    char missed_text[] = "MISSED 00000";
+    char frame_text[64], second_text[64], tick_text[64], rate_text[64], missed_text[64];
     int i;
-    format_number(frame_text + 6, pattern_frame % 100000u, 5);
-    format_number(second_text + 7, (pattern_frame / refresh) % 10000u, 4);
-    format_number(tick_text + 5, frame_in_second, 2);
-    format_number(rate_text + 8, refresh, 2);
-    memcpy(rate_text + 10, " HZ", 4);
-    format_number(missed_text + 7, timer_missed % 100000u, 5);
+    snprintf(frame_text, sizeof frame_text, ui_tr("FRAME %05u"), pattern_frame % 100000u);
+    snprintf(second_text, sizeof second_text, ui_tr("SECOND %04u"), (pattern_frame / refresh) % 10000u);
+    snprintf(tick_text, sizeof tick_text, ui_tr("TICK %02u"), frame_in_second);
+    snprintf(rate_text, sizeof rate_text, ui_tr("NOMINAL %02u HZ"), refresh);
+    snprintf(missed_text, sizeof missed_text, ui_tr("MISSED %05u"), timer_missed % 100000u);
     rect(0, 0, w, h, rgb(8,8,8));
     text(32, 20, rate_text, 2, rgb(255,220,50));
     text(32, 280, vsync_handler_id >= 0 ? missed_text : "VSYNC COUNTER UNAVAILABLE", 2, rgb(255,220,50));
@@ -589,17 +553,15 @@ static void draw_frame_timer(int w, int h)
 
 static void draw_audio_test(int w, int h)
 {
-    char frequency[] = "0000 HZ";
-    char digits[5];
-    format_number(digits, (unsigned int)audio_frequencies[audio_frequency_index], 4);
-    memcpy(frequency, digits, 4);
+    char frequency[32];
+    snprintf(frequency, sizeof frequency, ui_tr("%04u HZ"), (unsigned int)audio_frequencies[audio_frequency_index]);
     rect(0, 0, w, h, rgb(12,12,12));
     text(40, 54, audio_channels[audio_channel], 3, rgb(255,255,255));
     text(40, 102, frequency, 3, rgb(255,220,50));
     rect(64, 170, 290, 264, audio_enabled && audio_channel != AUDIO_RIGHT ? rgb(35,120,70) : rgb(35,35,35));
     rect(350, 170, 576, 264, audio_enabled && audio_channel != AUDIO_LEFT ? rgb(35,120,70) : rgb(35,35,35));
-    text(136, 204, "LEFT", 3, rgb(255,255,255));
-    text(422, 204, "RIGHT", 3, rgb(255,255,255));
+    centered_text(177, 204, "LEFT", 3, rgb(255,255,255));
+    centered_text(463, 204, "RIGHT", 3, rgb(255,255,255));
     text(40, 316, audio_status < 0 ? audio_test_error() :
          audio_enabled ? "TONE ON  START STOP" : "TONE OFF  START PLAY", 2, rgb(255,220,50));
 }
@@ -623,7 +585,7 @@ static void draw_pause_badge(int w)
 {
     rect(w / 2 - 72, 42, w / 2 + 72, 78, rgb(0,0,0));
     outline(w / 2 - 72, 42, w / 2 + 72, 78, rgb(255,220,50));
-    text(w / 2 - 48, 52, "PAUSED", 2, rgb(255,220,50));
+    centered_text(w / 2, 52, "PAUSED", 2, rgb(255,220,50));
 }
 
 enum { GEOMETRY, COLOR, SHARPNESS, MOTION, UTILITY, CATEGORY_COUNT };
@@ -674,8 +636,10 @@ static void draw_pattern_menu(int ui_scale)
     const int category = patterns[menu_selection].category;
     rect(x1, 28, x2, 452, rgb(0,0,0));
     outline(x1, 28, x2, 452, rgb(255,220,50));
-    text(174, 42, "PS2 CRT SUITE V" APP_VERSION, ui_scale, rgb(255,220,50));
+    centered_text(320, 42, "PS2 CRT SUITE V" APP_VERSION, ui_scale, rgb(255,220,50));
     text(54, 80, categories[category], ui_scale, rgb(255,220,50));
+    text(586 - ui_text_width(ui_tr("ENGLISH"), ui_scale), 80,
+         "ENGLISH", ui_scale, rgb(150,150,150));
     for (i = 0; i < PATTERN_COUNT; ++i) {
         if (patterns[i].category != category)
             continue;
@@ -687,9 +651,29 @@ static void draw_pattern_menu(int ui_scale)
              (i == menu_selection) ? rgb(255,255,255) : rgb(150,150,150));
         y += 30;
     }
-    text(54, 374, patterns[menu_selection].description, ui_scale, rgb(190,190,190));
-    text(96, 402, "UP/DOWN SELECT  LEFT/RIGHT CATEGORY", ui_scale, rgb(190,190,190));
-    text(152, 430, "CROSS OPEN  CIRCLE BACK", ui_scale, rgb(150,150,150));
+    text(54, 366, patterns[menu_selection].description, ui_scale, rgb(190,190,190));
+    centered_text(320, 390, "UP/DOWN SELECT  LEFT/RIGHT CATEGORY", ui_scale, rgb(190,190,190));
+    centered_text(320, 410, "CROSS OPEN  CIRCLE BACK", ui_scale, rgb(150,150,150));
+    centered_text(320, 430, "L1 LANGUAGE  R1 ABOUT", ui_scale, rgb(255,220,50));
+}
+
+static void draw_about(int ui_scale)
+{
+    const u64 white = rgb(255,255,255);
+    const u64 yellow = rgb(255,220,50);
+    const u64 gray = rgb(190,190,190);
+    rect(32, 28, 608, 452, rgb(0,0,0));
+    outline(32, 28, 608, 452, yellow);
+    centered_text(320, 52, "ABOUT", ui_scale, yellow);
+    centered_text(320, 104, "PS2 CRT TEST SUITE", 2, white);
+    centered_text(320, 138, "VERSION " APP_VERSION, 2, yellow);
+    centered_text(320, 184, "CRT CALIBRATION AND VIDEO TEST PATTERNS", ui_scale, gray);
+    centered_text(320, 224, "DEVELOPED BY SAVKIN AND CONTRIBUTORS", ui_scale, white);
+    centered_text(320, 254, "MIT LICENSE", ui_scale, gray);
+    centered_text(320, 314, "SOURCE CODE AND FEEDBACK", ui_scale, yellow);
+    centered_text(320, 342, "github.com/alekszverr-jpg/", ui_scale, white);
+    centered_text(320, 362, "ps2-crt-test-suite", ui_scale, white);
+    centered_text(320, 430, "CIRCLE BACK", ui_scale, gray);
 }
 
 static void draw_flicker_warning(void)
@@ -707,80 +691,73 @@ static void draw_frame(void)
 {
     const int w = LOGICAL_WIDTH;
     const int h = LOGICAL_HEIGHT;
-    const int ui_scale = (current_video_mode()->interlace == GS_NONINTERLACED) ? 2 : 1;
+    const int ui_scale = 2; /* consistent, readable CRT text in all SD modes */
     gsKit_clear(gs, rgb(0,0,0));
     const Pattern *test = &patterns[pattern];
     test->draw(test->pixel_coordinates ? gs->Width : w,
                test->pixel_coordinates ? gs->Height : h);
     if (animation_paused && test->animated)
         draw_pause_badge(w);
-    if (show_help) {
+    if (show_help && !menu_open && !about_open && !flicker_warning && mode_confirm_frames <= 0) {
         rect(8, h - 78, w - 8, h - 8, rgb(0,0,0));
         outline(8, h - 78, w - 8, h - 8, rgb(90,90,90));
-        text(16, h - 71, test->name, ui_scale, rgb(255,255,255));
-        text(w - 126, h - 71, current_video_mode()->name, ui_scale, rgb(255,220,50));
-        text(16, h - 53, "LEFT/RIGHT PATTERN  SQUARE MENU", ui_scale, rgb(180,180,180));
+        text(16, h - 72, test->name, ui_scale, rgb(255,255,255));
+        text(w - 126, h - 72, current_video_mode()->name, ui_scale, rgb(255,220,50));
+        text(16, h - 55, "LEFT/RIGHT PATTERN  SQUARE MENU", ui_scale, rgb(180,180,180));
         if (pattern == PATTERN_PLUGE && ire_index) {
-            char hint[] = "IRE 000 NOMINAL  L1/R1  CIRCLE RESET";
-            char digits[4];
-            format_number(digits, (unsigned int)ire_levels[ire_index], 3);
-            memcpy(hint + 4, digits, 3);
-            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+            char hint[128];
+            snprintf(hint, sizeof hint, ui_tr("IRE %03u NOMINAL  L1/R1  CIRCLE RESET"),
+                     (unsigned int)ire_levels[ire_index]);
+            text(16, h - 38, hint, ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_PLUGE) {
-            text(16, h - 35, pluge_wide ?
+            text(16, h - 38, pluge_wide ?
                  "RGB 0/4/32  UP/DOWN  L1/R1 IRE  CIRCLE RESET" :
                  "RGB 0/8/24  UP/DOWN  L1/R1 IRE  CIRCLE RESET", ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_CHECKER) {
-            char hint[] = "CELL 00 PX  UP/DOWN  CIRCLE RESET";
-            char digits[3];
-            format_number(digits, 1u << checker_index, 2);
-            memcpy(hint + 5, digits, 2);
-            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+            char hint[128];
+            snprintf(hint, sizeof hint, ui_tr("CELL %02u PX  UP/DOWN  CIRCLE RESET"),
+                     1u << checker_index);
+            text(16, h - 38, hint, ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_COLOR_BARS) {
-            char hint[] = "EBU   L1/R1  75%  UP/DOWN  CIRCLE RESET";
-            if (color_bars_smpte)
-                memcpy(hint, "SMPTE", 5);
-            if (color_bars_full_amplitude)
-                memcpy(hint + 13, "100%", 4);
-            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+            char hint[128];
+            snprintf(hint, sizeof hint, ui_tr("%s L1/R1  %u%%  UP/DOWN  CIRCLE RESET"),
+                     color_bars_smpte ? "SMPTE" : "EBU", color_bars_full_amplitude ? 100u : 75u);
+            text(16, h - 38, hint, ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_CONVERGENCE) {
-            char hint[] = "STEP 00  UP/DOWN ADJUST  CIRCLE RESET";
-            char digits[3];
-            format_number(digits, (unsigned int)convergence_spacing, 2);
-            hint[5] = digits[0];
-            hint[6] = digits[1];
-            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+            char hint[128];
+            snprintf(hint, sizeof hint, ui_tr("STEP %02u  UP/DOWN ADJUST  CIRCLE RESET"),
+                     (unsigned int)convergence_spacing);
+            text(16, h - 38, hint, ui_scale, rgb(180,180,180));
         } else if (is_full_field(pattern)) {
-            char hint[] = "LEVEL 000  UP/DOWN ADJUST  CIRCLE RESET";
-            char digits[4];
-            format_number(digits, (unsigned int)field_levels[pattern - FIRST_FULL_FIELD], 3);
-            hint[6] = digits[0];
-            hint[7] = digits[1];
-            hint[8] = digits[2];
-            text(16, h - 35, hint, ui_scale, rgb(180,180,180));
+            char hint[128];
+            snprintf(hint, sizeof hint, ui_tr("LEVEL %03u  UP/DOWN ADJUST  CIRCLE RESET"),
+                     (unsigned int)field_levels[pattern - FIRST_FULL_FIELD]);
+            text(16, h - 38, hint, ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_SCROLL_GRID) {
-            text(16, h - 35, scroll_vertical ?
+            text(16, h - 38, scroll_vertical ?
                  "VERT L1/R1  UP/DOWN  START PAUSE  CIRCLE RESET" :
                  "HORIZ L1/R1 UP/DOWN  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_DROP_SHADOW) {
-            text(16, h - 35, shadow_flat_background ?
+            text(16, h - 38, shadow_flat_background ?
                  "FLAT L1/R1  UP/DOWN  START PAUSE  CIRCLE RESET" :
                  "GRID L1/R1  UP/DOWN  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_FLICKER) {
-            text(16, h - 35, "UP/DOWN PERIOD  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+            text(16, h - 38, "UP/DOWN PERIOD  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_FRAME_TIMER) {
-            text(16, h - 35, "L1/R1 VIEW  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
+            text(16, h - 38, "L1/R1 VIEW  START PAUSE  CIRCLE RESET", ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_AUDIO_TEST) {
-            text(16, h - 35, "UP/DOWN HZ  L1/R1 CHANNEL  START ON/OFF", ui_scale, rgb(180,180,180));
+            text(16, h - 38, "UP/DOWN HZ  L1/R1 CHANNEL  START ON/OFF", ui_scale, rgb(180,180,180));
         } else if (pattern == PATTERN_AV_SYNC) {
-            text(16, h - 35, "START ON/OFF  CIRCLE RESET", ui_scale, rgb(180,180,180));
+            text(16, h - 38, "START ON/OFF  CIRCLE RESET", ui_scale, rgb(180,180,180));
         } else {
-            text(16, h - 35, test->description, ui_scale, rgb(180,180,180));
+            text(16, h - 38, test->description, ui_scale, rgb(180,180,180));
         }
-        text(16, h - 19, "TRIANGLE MODE  SELECT HELP  START+SELECT EXIT", ui_scale, rgb(180,180,180));
+        text(16, h - 22, "TRIANGLE MODE  SELECT HELP  START+SELECT EXIT", ui_scale, rgb(180,180,180));
     }
     if (menu_open)
         draw_pattern_menu(ui_scale);
+    if (about_open)
+        draw_about(ui_scale);
     if (flicker_warning)
         draw_flicker_warning();
     if (mode_confirm_frames > 0) {
@@ -794,10 +771,15 @@ static void draw_frame(void)
         }
         rect(128, 176, 512, 304, rgb(0,0,0));
         outline(128, 176, 512, 304, rgb(255,220,50));
-        text(190, 194, current_video_mode()->name, 2, rgb(255,220,50));
-        text(170, 224, "CROSS KEEP  CIRCLE BACK", 2, rgb(255,255,255));
-        text(244, 258, "AUTO BACK", 2, rgb(180,180,180));
-        text(364, 258, count, 2, rgb(255,80,80));
+        centered_text(320, 194, current_video_mode()->name, 2, rgb(255,220,50));
+        centered_text(320, 224, "CROSS KEEP  CIRCLE BACK", 2, rgb(255,255,255));
+        {
+            const int label_width = ui_text_width(ui_tr("AUTO BACK"), 2);
+            const int count_width = ui_text_width(count, 2);
+            const int start_x = 320 - (label_width + 16 + count_width) / 2;
+            text(start_x, 258, "AUTO BACK", 2, rgb(180,180,180));
+            text(start_x + label_width + 16, 258, count, 2, rgb(255,80,80));
+        }
     }
     gsKit_queue_exec(gs);
     gsKit_sync_flip(gs);
@@ -1021,6 +1003,114 @@ static void exit_app(void)
     Exit(0);
 }
 
+/* Returns nonzero for the original first-frame flicker-warning early path. */
+static int process_input(unsigned int now)
+{
+    unsigned int pressed = now & ~old_buttons;
+    if (mode_confirm_frames > 0) {
+        if (pressed & PAD_CROSS)
+            mode_confirm_frames = 0;
+        else if (pressed & PAD_CIRCLE)
+            cancel_video_preview();
+        else if (pressed & PAD_TRIANGLE)
+            preview_next_video_mode();
+    } else if (flicker_warning) {
+        if (pressed & (PAD_CIRCLE | PAD_SQUARE)) {
+            flicker_warning = 0;
+        } else if (pressed & PAD_CROSS) {
+            flicker_warning = 0;
+            flicker_acknowledged = 1;
+            select_pattern(PATTERN_FLICKER);
+            menu_open = 0;
+        }
+    } else if (about_open) {
+        if (pressed & (PAD_CIRCLE | PAD_SQUARE | PAD_R1))
+            about_open = 0;
+    } else if (menu_open) {
+        /* Only the menu consumes L1/R1: they remain pattern controls elsewhere. */
+        if (pressed & PAD_L1) {
+            ui_language_ru = !ui_language_ru;
+            return 0;
+        }
+        if (pressed & PAD_R1) {
+            about_open = 1;
+            return 0;
+        }
+        if (pressed & PAD_UP)
+            move_menu_selection(-1);
+        if (pressed & PAD_DOWN)
+            move_menu_selection(1);
+        if (pressed & PAD_LEFT)
+            switch_menu_category(-1);
+        else if (pressed & PAD_RIGHT)
+            switch_menu_category(1);
+        if (pressed & PAD_CROSS) {
+            select_pattern(menu_selection);
+            if (!flicker_warning)
+                menu_open = 0;
+        } else if (pressed & (PAD_CIRCLE | PAD_SQUARE)) {
+            menu_open = 0;
+        }
+    } else {
+        if (pressed & PAD_LEFT) select_pattern(pattern - 1);
+        else if (pressed & (PAD_RIGHT | PAD_CROSS)) select_pattern(pattern + 1);
+        if (flicker_warning) {
+            return 1;
+        }
+        if (pressed & PAD_UP) adjust_pattern(1);
+        if (pressed & PAD_DOWN) adjust_pattern(-1);
+        if (pattern == PATTERN_PLUGE && (pressed & (PAD_L1 | PAD_R1))) {
+            const int count = sizeof(ire_levels) / sizeof(ire_levels[0]);
+            const int direction = (pressed & PAD_R1) ? 1 : -1;
+            ire_index = (ire_index + direction + count) % count;
+        }
+        if (pattern == PATTERN_SCROLL_GRID && (pressed & (PAD_L1 | PAD_R1))) {
+            scroll_vertical = (pressed & PAD_R1) != 0;
+            pattern_frame = 0;
+        }
+        if (pattern == PATTERN_DROP_SHADOW && (pressed & (PAD_L1 | PAD_R1)))
+            shadow_flat_background = (pressed & PAD_R1) != 0;
+        if (pattern == PATTERN_COLOR_BARS && (pressed & (PAD_L1 | PAD_R1)))
+            color_bars_smpte = (pressed & PAD_R1) != 0;
+        if (pattern == PATTERN_FRAME_TIMER && (pressed & (PAD_L1 | PAD_R1)))
+            timer_camera = (pressed & PAD_R1) != 0;
+        if (pattern == PATTERN_AUDIO_TEST && (pressed & (PAD_L1 | PAD_R1)))
+            audio_channel = (audio_channel + ((pressed & PAD_R1) ? 1 : -1) + AUDIO_CHANNEL_COUNT) % AUDIO_CHANNEL_COUNT;
+        if (pressed & PAD_CIRCLE) reset_pattern_setting();
+        if ((pressed & PAD_START) && patterns[pattern].animated)
+            animation_paused = !animation_paused;
+        if ((pressed & PAD_START) && audio_pattern())
+            toggle_test_audio();
+        if (pressed & PAD_TRIANGLE) preview_next_video_mode();
+        if (pressed & PAD_SQUARE) {
+            stop_test_audio();
+            menu_selection = pattern;
+            menu_open = 1;
+        }
+        if (pressed & PAD_SELECT) show_help = !show_help;
+    }
+    return 0;
+}
+
+static void advance_frame(void)
+{
+    const unsigned int current_vsync = vsync_count;
+    const unsigned int elapsed = current_vsync - last_vsync;
+    last_vsync = current_vsync;
+    if (mode_confirm_frames > 0 && --mode_confirm_frames == 0)
+        apply_video_mode(previous_video_mode);
+    if (!animation_paused && !menu_open && !flicker_warning && mode_confirm_frames <= 0) {
+        if (pattern == PATTERN_FRAME_TIMER || pattern == PATTERN_AV_SYNC) {
+            const unsigned int ticks = vsync_handler_id >= 0 ? elapsed : 1;
+            pattern_frame += ticks;
+            if (pattern == PATTERN_FRAME_TIMER && ticks > 1)
+                timer_missed += ticks - 1;
+        } else {
+            ++pattern_frame;
+        }
+    }
+}
+
 int main(int argc, char *argv[])
 {
     (void)argc;
@@ -1035,80 +1125,13 @@ int main(int argc, char *argv[])
     last_vsync = vsync_count;
     for (;;) {
         unsigned int now = read_buttons();
-        unsigned int pressed = now & ~old_buttons;
         if ((now & (PAD_START | PAD_SELECT)) == (PAD_START | PAD_SELECT))
             exit_app();
-        if (mode_confirm_frames > 0) {
-            if (pressed & PAD_CROSS)
-                mode_confirm_frames = 0;
-            else if (pressed & PAD_CIRCLE)
-                cancel_video_preview();
-            else if (pressed & PAD_TRIANGLE)
-                preview_next_video_mode();
-        } else if (flicker_warning) {
-            if (pressed & (PAD_CIRCLE | PAD_SQUARE)) {
-                flicker_warning = 0;
-            } else if (pressed & PAD_CROSS) {
-                flicker_warning = 0;
-                flicker_acknowledged = 1;
-                select_pattern(PATTERN_FLICKER);
-                menu_open = 0;
-            }
-        } else if (menu_open) {
-            if (pressed & PAD_UP)
-                move_menu_selection(-1);
-            if (pressed & PAD_DOWN)
-                move_menu_selection(1);
-            if (pressed & PAD_LEFT)
-                switch_menu_category(-1);
-            else if (pressed & PAD_RIGHT)
-                switch_menu_category(1);
-            if (pressed & PAD_CROSS) {
-                select_pattern(menu_selection);
-                if (!flicker_warning)
-                    menu_open = 0;
-            } else if (pressed & (PAD_CIRCLE | PAD_SQUARE)) {
-                menu_open = 0;
-            }
-        } else {
-            if (pressed & PAD_LEFT) select_pattern(pattern - 1);
-            else if (pressed & (PAD_RIGHT | PAD_CROSS)) select_pattern(pattern + 1);
-            if (flicker_warning) {
-                old_buttons = now;
-                draw_frame();
-                continue;
-            }
-            if (pressed & PAD_UP) adjust_pattern(1);
-            if (pressed & PAD_DOWN) adjust_pattern(-1);
-            if (pattern == PATTERN_PLUGE && (pressed & (PAD_L1 | PAD_R1))) {
-                const int count = sizeof(ire_levels) / sizeof(ire_levels[0]);
-                const int direction = (pressed & PAD_R1) ? 1 : -1;
-                ire_index = (ire_index + direction + count) % count;
-            }
-            if (pattern == PATTERN_SCROLL_GRID && (pressed & (PAD_L1 | PAD_R1))) {
-                scroll_vertical = (pressed & PAD_R1) != 0;
-                pattern_frame = 0;
-            }
-            if (pattern == PATTERN_DROP_SHADOW && (pressed & (PAD_L1 | PAD_R1)))
-                shadow_flat_background = (pressed & PAD_R1) != 0;
-            if (pattern == PATTERN_COLOR_BARS && (pressed & (PAD_L1 | PAD_R1)))
-                color_bars_smpte = (pressed & PAD_R1) != 0;
-            if (pattern == PATTERN_FRAME_TIMER && (pressed & (PAD_L1 | PAD_R1)))
-                timer_camera = (pressed & PAD_R1) != 0;
-            if (pattern == PATTERN_AUDIO_TEST && (pressed & (PAD_L1 | PAD_R1)))
-                audio_channel = (audio_channel + ((pressed & PAD_R1) ? 1 : -1) + AUDIO_CHANNEL_COUNT) % AUDIO_CHANNEL_COUNT;
-            if (pressed & PAD_CIRCLE) reset_pattern_setting();
-            if ((pressed & PAD_START) && patterns[pattern].animated)
-                animation_paused = !animation_paused;
-            if ((pressed & PAD_START) && audio_pattern())
-                toggle_test_audio();
-            if (pressed & PAD_TRIANGLE) preview_next_video_mode();
-            if (pressed & PAD_SQUARE) {
-                stop_test_audio();
-                menu_selection = pattern;
-                menu_open = 1;
-            }
-            if (pressed & PAD_SELECT) show_help = !show_help;
+        const int warning_started = process_input(now);
+        if (warning_started) {
+            old_buttons = now;
+            draw_frame();
+            continue;
         }
         old_buttons = now;
         if (pattern == PATTERN_AUDIO_TEST && audio_enabled &&
@@ -1122,21 +1145,7 @@ int main(int argc, char *argv[])
             stop_test_audio();
             audio_status = -1;
         }
-        const unsigned int current_vsync = vsync_count;
-        const unsigned int elapsed = current_vsync - last_vsync;
-        last_vsync = current_vsync;
-        if (mode_confirm_frames > 0 && --mode_confirm_frames == 0)
-            apply_video_mode(previous_video_mode);
-        if (!animation_paused && !menu_open && !flicker_warning && mode_confirm_frames <= 0) {
-            if (pattern == PATTERN_FRAME_TIMER || pattern == PATTERN_AV_SYNC) {
-                const unsigned int ticks = vsync_handler_id >= 0 ? elapsed : 1;
-                pattern_frame += ticks;
-                if (pattern == PATTERN_FRAME_TIMER && ticks > 1)
-                    timer_missed += ticks - 1;
-            } else {
-                ++pattern_frame;
-            }
-        }
+        advance_frame();
     }
     return 0;
 }

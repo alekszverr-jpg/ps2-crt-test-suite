@@ -11,6 +11,33 @@ kept for compatibility with existing OPL and launcher configurations.
 
 [Roadmap](ROADMAP.md)
 
+## v1.6 release candidate
+
+This development build adds a bilingual English/Russian UI and a fully embedded
+Cyrillic bitmap font. Open the pattern menu with **Square**; **L1** switches
+between English and Russian, **R1** opens About, and **Circle** returns to the
+same menu selection. English remains the startup default; the language choice
+is session-only and does not touch the memory card. The four safe SD modes and
+the default measurement patterns are unchanged.
+
+The screenshots below are actual 640×480 PCSX2 captures of this release candidate
+using a PAL console BIOS and software GS rendering. They are not measurements
+or photographs of a physical PS2. The full gallery was captured in NTSC
+480i with the unmodified candidate ELF; the separate host previews are from
+the same C code using a test rasterizer. Verify the signal on real hardware.
+
+| English menu | Russian menu |
+| --- | --- |
+| ![English menu](docs/screenshots/pcsx2-menu-en.png) | ![Russian menu](docs/screenshots/pcsx2-menu-ru.png) |
+| ![About in Russian](docs/screenshots/pcsx2-about-ru.png) | ![SMPTE bars with Russian help](docs/screenshots/pcsx2-smpte-ru.png) |
+
+[All 19 PCSX2 captures](docs/screenshots/pcsx2-patterns-ru.png) ·
+[Frame Timer](docs/screenshots/pcsx2-timer-ru.png) ·
+[Audio Test](docs/screenshots/pcsx2-audio-ru.png) ·
+[Flicker warning](docs/screenshots/pcsx2-flicker-warning.png) ·
+[Video mode rollback dialog](docs/screenshots/pcsx2-mode-preview.png) ·
+[Host-rendered gallery](docs/previews/patterns-ru.png)
+
 ## Download and run
 
 For the stable build, download `PS2Grid.elf` from the latest GitHub Release, copy it to a USB drive,
@@ -48,7 +75,8 @@ after ten seconds.
 - **Square**: open or close the pattern menu
 - In the menu, **Left / Right** changes the category, **Up / Down** selects
   a pattern, and **Cross** opens it
-- **Circle**: close the pattern menu without changing the pattern
+- **L1 / R1** in the pattern menu: switch English/Russian or open About
+- **Circle**: return from About or close the pattern menu without changing the pattern
 - **Up / Down**: change the primary setting shown in the help
 - **L1 / R1**: select nominal IRE fields in PLUGE, the Scroll Grid axis, or
   the Drop Shadow background
@@ -64,6 +92,11 @@ after ten seconds.
 The GitHub Actions workflow builds and validates the ELF with the PS2DEV
 v2.0.0 release archive and verifies its SHA-256. A local environment with PS2SDK and
 gsKit can also build it by running `make`.
+
+The native host tests compile the real application logic and font/translation
+code with stubbed PS2 hardware APIs. Run `sh tests/run-host-tests.sh` (C99
+compiler and libm), or `python3 tests/make-previews.py` to regenerate the README
+previews. See [the QA checklist](tests/QA.md) for what still requires hardware.
 
 ## Feedback and compatibility reports
 

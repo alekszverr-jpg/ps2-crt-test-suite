@@ -100,12 +100,24 @@ confirmed that audio playback and exit worked after fixes. Quantitative
 timing accuracy, source-side flash-to-sound offset, and component signal
 levels remain to be measured.
 
+## v1.6 — Bilingual interface (release candidate)
+
+- [x] Embedded Cyrillic bitmap font and optional Russian interface, including all
+  pattern descriptions, help, timer/audio text and safety/exit dialogs.
+- [x] About screen with the version, license, contributor credit and repository
+  address.
+- [x] Native host regression suite; reproducible host-preview generator.
+- [x] PCSX2 smoke test on PAL and NTSC BIOS profiles; all four modes,
+  rollback, menu/locale/About, 19 pattern captures, pause, muted audio control
+  and exit to Browser. README screenshots are from the actual candidate ELF.
+- [ ] Verify the candidate with controller, all four SD modes, visible glyphs,
+  audio, frame timing and exit on physical PS2; see tests/QA.md.
+- [ ] Publish v1.6 after successful hardware acceptance.
+
 ## Future candidates
 
-- [ ] Embedded Cyrillic bitmap font and optional Russian interface.
-- [ ] About screen with the version, license, and repository address.
 - [ ] Safe persistence of user preferences, if it does not complicate recovery.
-- [ ] README screenshots and short demonstrations of each pattern.
+- [ ] Physical PS2 screenshots and short demonstrations of each pattern.
 - [ ] Community-maintained compatibility results covering console revisions,
   cables, scalers, and displays.
 
