@@ -9,6 +9,10 @@ on:
       - "version.h"
       - "audio_test.c"
       - "audio_test.h"
+      - "ui_text.c"
+      - "ui_text.h"
+      - "ui_font.c"
+      - "tests/**"
       - "Makefile"
       - ".github/workflows/build.yml"
 
@@ -27,6 +31,9 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7
+
+      - name: Native host regression tests
+        run: sh tests/run-host-tests.sh
 
       - name: Install pinned PS2DEV
         run: |
